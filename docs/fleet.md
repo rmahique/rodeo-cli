@@ -212,9 +212,26 @@ rodeo fleet status -f workshop.yaml --host student-01 -j 4
   `install.sh`, doctor works before deploy too.
 - **doctor:** remote process exit is not enough, fleet also checks KVM, nested
   virt, core tools, and that a bundled profile fits RAM
-  (`rodeo/fleet/doctor.py::_readiness_problems`).
+  (`rodeo/fleet/doctor.py::_readiness_problems`). It also names the secrets no host
+  can invent (below), since this is where an operator looks when a deploy stopped.
 - **status:** runs in `lab.dir` on each host. If `workshop.job.yaml` exists,
   status refreshes per-host job states for later retry.
+
+---
+
+## Secrets only you have
+
+A lab's plan marks some `??key` secrets as the operator's: an image URL, the admin
+password a pre-built image was made with, an SCC regcode. Every host generates the
+rest for itself and cannot invent these, so `rodeo up --yes` stops and says so — on
+every host at once, after the machines are already billing.
+
+List them under `lab.operator_secrets` in `workshop.yaml` and keep the values in your
+own `~/.rodeo/secrets.yaml`. `rodeo fleet deploy` pushes them to each host over SSH,
+never through a lab file. `rodeo fleet preflight` and `rodeo fleet doctor` name the
+ones still missing, reading the profile's own plan (`rodeo fleet preflight` →
+`lab secrets`). A lab that comes from git has no plan to read on your side, so nothing
+is claimed about it.
 
 ---
 

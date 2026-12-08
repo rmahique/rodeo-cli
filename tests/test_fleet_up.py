@@ -315,3 +315,34 @@ def test_one_region_when_asked_for_given_a_subnet_or_for_a_kvm_cluster():
     assert "placement" not in build_inventory(profile="virt-rodeo", count=3, subnet_id="subnet-1")["provider"]
     assert "placement" not in build_inventory(profile="kvm-hosts", count=3, region="eu-west-1",
                                               default_subnet=sub)["provider"]
+
+
+def test_up_names_the_uis_a_lab_only_reveals_once_it_is_up(tmp_path, monkeypatch):
+    """A lab cloned from git says what it serves when the player is installed, so fleet up
+    publishes those names in a second dns pass. The event's *.<domain> cert covers them."""
+    from rodeo.fleet.player import PlayerSetupRow
+
+    data = up.build_inventory(profile="harvester", count=1, name="demo", subnet_id="subnet-1",
+                              portal=False, player_domain="labs.example.com")
+    data["lab"]["source"] = "git:https://github.com/me/my-rodeo.git"
+    data["hosts"] = [{"id": "s1", "ssh": "198.51.100.1", "public_ip": "198.51.100.1"}]
+    path = tmp_path / "workshop.yaml"
+    path.write_text(yaml.safe_dump(data))
+
+    seen: list[tuple[str, tuple[str, ...]]] = []
+    for name in ("fleet_provision_cmd", "fleet_deploy_cmd", "fleet_open_access_cmd",
+                 "fleet_access_cmd", "fleet_cert_cmd"):
+        monkeypatch.setattr(fleet_cmd, name, lambda _n=name, **kw: seen.append((_n, ())))
+    monkeypatch.setattr(fleet_cmd, "fleet_dns_cmd",
+                        lambda **kw: seen.append(("fleet_dns_cmd", tuple(kw.get("extra_ui_keys") or ()))))
+    monkeypatch.setattr(fleet_cmd, "fleet_player_setup_cmd",
+                        lambda **kw: seen.append(("fleet_player_setup_cmd", ())) or
+                        [PlayerSetupRow("s1", True, player="https://x/", ui_keys=("smlmweb",))])
+    monkeypatch.setattr(up, "wait_for_labs", lambda *a, **k: ("ok", []))
+    monkeypatch.setattr(up, "approve_source", lambda *a, **k: None, raising=False)
+
+    r = CliRunner().invoke(fleet_cmd.fleet_cmd, ["up", "-f", str(path), "--trust-source"])
+    assert r.exit_code == 0, r.output
+    dns_passes = [keys for name, keys in seen if name == "fleet_dns_cmd"]
+    assert dns_passes == [(), ("smlmweb",)], "once before the deploy, once with what the hosts served"
+    assert "Lab UI names: smlmweb" in r.output

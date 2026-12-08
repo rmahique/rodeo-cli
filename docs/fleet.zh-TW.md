@@ -213,6 +213,20 @@ rodeo fleet status -f workshop.yaml --host student-01 -j 4
 
 ---
 
+## 只有你才有的密鑰 { #secrets-only-you-have }
+
+lab 的 plan 會把某些 `??key` 密鑰標記為屬於操作者：映像檔 URL、預先建好的映像檔所使用的
+管理員密碼、SCC 註冊碼等。其餘的密鑰每台主機都會自己產生，但這些它無法自行發明，因此
+`rodeo up --yes` 會停下來並說明原因——而且是所有主機同時發生，此時機器早已開始計費。
+
+請把它們列在 `workshop.yaml` 的 `lab.operator_secrets`，並把值保存在你自己的
+`~/.rodeo/secrets.yaml`。`rodeo fleet deploy` 會透過 SSH 推送給每台主機，絕不經由 lab 檔案。
+`rodeo fleet preflight` 與 `rodeo fleet doctor` 會讀取 profile 自己的 plan，指出還缺哪些
+（在 `rodeo fleet preflight` 中顯示為 `lab secrets`）。從 git 來的 lab 在你這端沒有 plan 可讀，
+因此不會對它做任何判斷。
+
+---
+
 ## 大型活動之前：`rodeo fleet preflight` { #before-a-big-event-rodeo-fleet-preflight }
 
 在建立任何資源之前，執行唯讀檢查：

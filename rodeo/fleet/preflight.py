@@ -170,6 +170,24 @@ def check_player(inventory: FleetInventory, route53: Any) -> list[Check]:
     return out
 
 
+def check_operator_secrets(inventory: FleetInventory) -> list[Check]:
+    """The secrets only the operator has, named before the machines exist.
+
+    No host can invent them, so without them every lab's ``rodeo up --yes`` stops — after
+    the fleet is up and billing. A lab that comes from git has no plan to read here and is
+    not checked (:mod:`rodeo.fleet.opsecrets`)."""
+    from . import opsecrets
+
+    result = opsecrets.check(inventory)
+    if not result.readable:
+        return []
+    if result.ok:
+        detail = (f"{len(result.asked)} from you, all set" if result.asked
+                  else "none: every lab makes its own")
+        return [Check("lab secrets", "ok", detail)]
+    return [Check("lab secrets", "fail", said) for said in opsecrets.lines(result, inventory)]
+
+
 def preflight(inventory: FleetInventory, *, count: int | None = None, ec2: Any = None, quotas: Any = None,
               route53: Any = None, session: Any = None) -> list[Check]:
     """All checks for an AWS workshop. Clients are created when not given."""
@@ -209,7 +227,7 @@ def preflight(inventory: FleetInventory, *, count: int | None = None, ec2: Any =
         from . import dns
 
         checks += check_player(inventory, route53 or dns.route53_client())
-    return checks
+    return checks + check_operator_secrets(inventory)
 
 
 def check_placement(inventory: FleetInventory, provider: dict[str, Any], itype: str, new_hosts: int,

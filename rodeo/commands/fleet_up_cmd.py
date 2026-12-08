@@ -380,9 +380,19 @@ def fleet_up_cmd(ctx: click.Context, inventory_path: Path, profile: str | None, 
             step(f"Certificate for *.{inventory.player.domain}")
             ctx.invoke(fleet_cert_cmd, inventory_path=inventory_path)  # reuses a valid one
         step("Lab player")
-        ctx.invoke(fleet_player_setup_cmd, inventory_path=inventory_path, track_ref=track_ref,
-                   concurrency=8, output_fmt="text")
+        rows = ctx.invoke(fleet_player_setup_cmd, inventory_path=inventory_path, track_ref=track_ref,
+                          concurrency=8, output_fmt="text")
         inventory = load_inventory(inventory_path)
+        # A lab read on its own host (lab-in-a-box, or one cloned from lab.source) says what
+        # it serves only now that it is up: name those UIs too. The event's *.<domain>
+        # certificate already covers them.
+        from ..fleet.player import unpublished_ui_keys
+
+        found = unpublished_ui_keys(inventory, rows or [])
+        if found:
+            step(f"Lab UI names: {', '.join(found)}")
+            ctx.invoke(fleet_dns_cmd, inventory_path=inventory_path, do_delete=False, host_ids=(),
+                       output_fmt="text", extra_ui_keys=found)
 
     if inventory.student_access == "open":
         step("Open the lab UIs to students")

@@ -165,8 +165,15 @@ def fleet_doctor_cmd(
         raise SystemExit(1)
 
     results = fleet_doctor(inventory, hosts, concurrency=concurrency)
+    # What no host can fix for itself: the secrets only the operator has. Reported here
+    # because doctor is where an operator looks when a deploy stopped (fleet.opsecrets).
+    from ..fleet import opsecrets
+
+    secrets = opsecrets.check(inventory)
     payload = {
         "workshop": inventory.name,
+        "lab_secrets": {"asked": list(secrets.asked), "unlisted": list(secrets.unlisted),
+                        "unset": list(secrets.unset), "readable": secrets.readable},
         "hosts": [
             {"id": r.id, "ok": r.ok, "error": r.error, "report": r.report}
             for r in results
@@ -196,6 +203,8 @@ def fleet_doctor_cmd(
                 table.add_row(r.id, "[red]no[/red]", "—", "—", (r.error or "")[:120])
         console.print()
         console.print(table)
+        for said in opsecrets.lines(secrets, inventory):
+            console.print(f"[yellow]![/yellow]  {escape(said)}")
         console.print()
 
     if any(not r.ok for r in results):
@@ -1087,12 +1096,15 @@ fleet_cmd.add_command(fleet_deprovision_cmd, name="destroy")
               type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Path to workshop.yaml inventory.")
 def fleet_player_setup_cmd(inventory_path: Path, track_ref: str | None, check_timeout: int | None,
-                           concurrency: int, output_fmt: str) -> None:
+                           concurrency: int, output_fmt: str) -> list[Any]:
     """Install the rodeo player (the student UI) on every lab host (after `fleet deploy`).
 
     `fleet up` runs it for every workshop fleet. Then ``fleet open-access``
     opens 443 only and ``fleet portal publish`` gives each student's lab page
     an "Open your lab" link. A profile with a track needs ``--track-ref``.
+
+    Returns one row per host, so `fleet up` can publish names for the UIs a lab read on
+    its own host turned out to serve.
     """
     from ..fleet.player import fleet_player_setup
 
@@ -1118,6 +1130,7 @@ def fleet_player_setup_cmd(inventory_path: Path, track_ref: str | None, check_ti
             console.print(f"{mark}  {r.id:<16} {detail}")
     if not all(r.ok for r in rows):
         raise SystemExit(1)
+    return rows
 
 
 def _prune_cloud(inventory: FleetInventory) -> list[Any]:
@@ -1186,11 +1199,16 @@ def _prune_dns(inventory: FleetInventory, *, quiet: bool = False) -> list[str]:
 @click.option("--prune", "do_prune", is_flag=True,
               help="Only remove rodeo names (any workshop) that point at no live rodeo instance.")
 @click.option("--host", "host_ids", multiple=True, help="Only these host ids (repeatable).")
+@click.option("--ui-key", "extra_ui_keys", multiple=True, metavar="KEY",
+              help="Also name this UI for every lab, as <KEY>-<id> (repeatable). A lab read on "
+                   "its host (lab-in-a-box, or one cloned from lab.source) says what it serves "
+                   "only once it is up: `rodeo fleet up` passes the keys the hosts reported after "
+                   "player-setup, and this is how to add one by hand.")
 @click.option("-f", "--file", "inventory_path", required=True,
               type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Path to workshop.yaml inventory.")
 def fleet_dns_cmd(inventory_path: Path, do_delete: bool, host_ids: tuple[str, ...], output_fmt: str,
-                  do_prune: bool = False) -> None:
+                  do_prune: bool = False, extra_ui_keys: tuple[str, ...] = ()) -> None:
     """Player names for every lab in the player.domain Route 53 zone.
 
     Gives each host a random ``labels.player_id`` (kept in workshop.yaml), then
@@ -1229,7 +1247,8 @@ def fleet_dns_cmd(inventory_path: Path, do_delete: bool, host_ids: tuple[str, ..
         _prune_dns(inventory, quiet=output_fmt == "json")
         ensure_player_ids(inventory_path)
         inventory = load_inventory(inventory_path)
-        rows = dns.publish(inventory, host_ids=list(host_ids) or None)
+        keys = tuple(dict.fromkeys(dns.ui_keys(inventory) + tuple(extra_ui_keys))) or None
+        rows = dns.publish(inventory, host_ids=list(host_ids) or None, keys=keys)
         portal = inventory.portal
         if not host_ids and portal and portal.enabled and portal.portal_id and portal.public_ip:
             rows.append(dns.publish_portal(inventory))

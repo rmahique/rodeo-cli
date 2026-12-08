@@ -105,3 +105,87 @@ def test_the_rule_is_the_one_the_host_applies(tmp_path):
     _, missing = ensure_plan_secrets(plan, path=tmp_path / "secrets.yaml",
                                      lab_path=tmp_path / "lab" / ".rodeo-secrets.yaml")
     assert sorted(missing) == operator_plan_secrets(plan)
+
+
+# ── where an operator meets the check ─────────────────────────────────────────
+
+
+def _aws_inv(tmp_path, **lab):
+    p = tmp_path / "aws.yaml"
+    p.write_text(yaml.safe_dump({
+        "name": "ws",
+        "lab": {"dir": "/root/lab", **lab},
+        "provider": {"type": "aws", "region": "eu-north-1", "subnet_id": "subnet-1",
+                     "instance_type": "m8id.8xlarge"},
+        "hosts": [{"id": "lab-01", "ssh": "10.0.0.1"}],
+    }))
+    return load_inventory(p)
+
+
+def test_preflight_fails_before_anything_is_created(tmp_path, monkeypatch):
+    """The point of the check: a 30-lab fleet is not built and billed to then stop on
+    every host for a secret the operator could have been asked for in one line."""
+    import rodeo.paths
+    from rodeo.fleet.preflight import check_operator_secrets
+
+    monkeypatch.setattr(rodeo.paths, "rodeo_dir", lambda: tmp_path / "rodeo")
+    checks = check_operator_secrets(_aws_inv(tmp_path, profile="smlm-workshop"))
+    assert [c.state for c in checks] == ["fail"]
+    assert checks[0].name == "lab secrets"
+    assert "lab.operator_secrets" in checks[0].detail
+
+
+def test_preflight_passes_when_the_secrets_are_listed_and_set(tmp_path, monkeypatch):
+    import rodeo.paths
+    from rodeo.fleet.preflight import check_operator_secrets
+
+    monkeypatch.setattr(rodeo.paths, "rodeo_dir", lambda: tmp_path / "rodeo")
+    asked = opsecrets.check(_inv(tmp_path, profile="smlm-workshop"), secrets={}).asked
+    (tmp_path / "rodeo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "rodeo" / "secrets.yaml").write_text(yaml.safe_dump(dict.fromkeys(asked, "v")))
+    checks = check_operator_secrets(_aws_inv(tmp_path, profile="smlm-workshop",
+                                             operator_secrets=list(asked)))
+    assert [c.state for c in checks] == ["ok"]
+    assert "7 from you" in checks[0].detail
+
+
+def test_preflight_says_so_when_every_lab_makes_its_own(tmp_path):
+    from rodeo.fleet.preflight import check_operator_secrets
+
+    checks = check_operator_secrets(_aws_inv(tmp_path, profile="harvester"))
+    assert [(c.state, c.detail) for c in checks] == [("ok", "none: every lab makes its own")]
+
+
+def test_preflight_claims_nothing_for_a_lab_it_cannot_read(tmp_path):
+    from rodeo.fleet.preflight import check_operator_secrets
+
+    assert check_operator_secrets(_aws_inv(tmp_path, profile="harvester",
+                                           source="git:https://example.com/w.git")) == []
+
+
+def test_doctor_reports_them_where_an_operator_looks(tmp_path, monkeypatch):
+    import json
+
+    from click.testing import CliRunner
+
+    import rodeo.paths
+    from rodeo.cli import cli
+    from rodeo.fleet import doctor as fdoctor
+
+    monkeypatch.setattr(rodeo.paths, "rodeo_dir", lambda: tmp_path / "rodeo")
+    monkeypatch.setattr("rodeo.commands.fleet_cmd.fleet_doctor",
+                        lambda inv, hosts, **k: [fdoctor.HostDoctorResult(
+                            id=h.id, ok=True, error=None,
+                            report={"recommended_profile": "x", "profile_fits": True,
+                                    "host": {"cpus": 32}}) for h in hosts])
+    inv = _aws_inv(tmp_path, profile="smlm-workshop")
+    out = CliRunner().invoke(cli, ["fleet", "doctor", "-f", str(tmp_path / "aws.yaml")])
+    assert out.exit_code == 0
+    assert "lab.operator_secrets" in out.output
+
+    out = CliRunner().invoke(cli, ["fleet", "doctor", "-f", str(tmp_path / "aws.yaml"),
+                                   "--output", "json"])
+    payload = json.loads(out.output)
+    assert "smlm_image_url" in payload["lab_secrets"]["unlisted"]
+    assert payload["lab_secrets"]["readable"] is True
+    assert inv.name == "ws"
