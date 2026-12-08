@@ -180,6 +180,21 @@ def plan_secret_keys(obj: object) -> set[str]:
     return keys
 
 
+def operator_plan_secrets(plan: dict) -> list[str]:
+    """The plan's ``??key`` secrets only the operator can provide, sorted.
+
+    The same rule :func:`ensure_plan_secrets` applies when it refuses to invent one, with
+    nothing written: a lab-in-a-box variant that is not selected is left out, and cloud
+    credentials always count as the operator's. Used by ``rodeo fleet preflight`` to name
+    them before a workshop is built, instead of each host failing on its own."""
+    from .labinabox import apply_variant
+    from .labinabox_host import cloud_secret_keys
+
+    plan = apply_variant(plan)
+    operator = {str(k) for k in plan.get("operator_secrets") or []} | cloud_secret_keys(plan)
+    return sorted(plan_secret_keys(plan) & operator)
+
+
 def _read_secrets(path: Path) -> dict:
     import yaml
 
@@ -237,13 +252,14 @@ def ensure_plan_secrets(
     """
     from .labinabox import apply_variant
 
-    from .labinabox_host import cloud_secret_keys
-
     import json
 
     from .config import ConfigError, checked_lab_secrets
     from .labfs import read_lab_file, write_lab_file
 
+    # Both read the plan as written: apply_variant collapses the overlay, and a collapsed
+    # plan no longer knows which variants it had.
+    operator = set(operator_plan_secrets(plan))
     plan = apply_variant(plan)  # secrets of unselected lab-in-a-box variants aren't needed
     path = path or secrets_path()
     keys = sorted(plan_secret_keys(plan))
@@ -251,8 +267,6 @@ def ensure_plan_secrets(
     if bad:
         # A key is written into a YAML file as is: `??$(cmd)` must never get that far.
         raise ConfigError(f"secret names may only use letters, digits and _: {', '.join(map(repr, bad))}")
-    # Cloud credentials are always the operator's: never generate a random one.
-    operator = {str(k) for k in plan.get("operator_secrets") or []} | cloud_secret_keys(plan)
     lab_text = ""
     if lab_path is not None:
         lab_path.parent.mkdir(parents=True, exist_ok=True)

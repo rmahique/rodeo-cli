@@ -33,6 +33,10 @@ class PlayerSetupRow:
     player: str = ""        # https://<name>/ (no token)
     chapters: int = 0
     error: str = ""         # last lines of stderr, never stdout (it holds the link)
+    # The UI keys this host ended up serving. A lab read on the host (lab-in-a-box, or one
+    # cloned from git) only says what it serves once it is up, so these are what
+    # `rodeo fleet up` publishes names for after the player is installed.
+    ui_keys: tuple[str, ...] = ()
 
 
 def player_profile(inventory: FleetInventory):  # -> PlayerProfile
@@ -56,11 +60,17 @@ def setup_argv(inventory: FleetInventory, host: FleetHost, track_ref: str | None
     argv = ["rodeo", "player", "setup", "--json"]
     if track_ref:
         argv += ["--track-ref", track_ref]
-    from ..player.profile import DEFAULT_PROFILE, has_profile
+    from ..player.profile import DEFAULT_PROFILE
 
-    # Only a non-default profile is named, so a host on an older rodeo keeps
-    # working for virt-rodeo.
-    if has_profile(inventory.lab_profile) and inventory.lab_profile != DEFAULT_PROFILE:
+    if reads_its_own_lab(inventory):
+        # The lab says what it shows. Naming a profile here would show that profile's UIs
+        # instead: rodeo player setup reads the lab only when no profile with a player.yaml
+        # is named (rodeo.commands.player_cmd), and lab.profile may be there just to size
+        # the hosts.
+        argv += ["--chapters", str(inventory.lab_dir)]
+    elif inventory.lab_profile != DEFAULT_PROFILE:
+        # Only a non-default profile is named, so a host on an older rodeo keeps
+        # working for virt-rodeo.
         argv += ["--profile", str(inventory.lab_profile)]
     if check_timeout is not None:
         argv += ["--check-timeout", str(check_timeout_ok(check_timeout))]
@@ -86,7 +96,10 @@ def _one(inventory: FleetInventory, host: FleetHost, track_ref: str | None, tls_
         out = json.loads(res.stdout.strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError):
         return PlayerSetupRow(host.id, False, error="setup printed no result")
-    return PlayerSetupRow(host.id, True, player=str(out.get("player", "")), chapters=int(out.get("chapters", 0)))
+    uis = out.get("uis") or []
+    keys = tuple(str(u.get("key", "")) for u in uis if isinstance(u, dict) and u.get("key"))
+    return PlayerSetupRow(host.id, True, player=str(out.get("player", "")),
+                          chapters=int(out.get("chapters", 0)), ui_keys=keys)
 
 
 def from_git(inventory: FleetInventory) -> bool:
@@ -97,10 +110,39 @@ def from_git(inventory: FleetInventory) -> bool:
     return bool(inventory.lab_source)
 
 
+def reads_its_own_lab(inventory: FleetInventory) -> bool:
+    """Whether each host reads the lab itself for what the player shows, rather than a
+    bundled profile's ``player.yaml``.
+
+    Two cases: a lab that comes from git (:func:`from_git`), and a profile that has no
+    ``player.yaml`` at all — a lab-in-a-box lab, or a rodeo built in the Rodeo Builder.
+    The host then prefers the lab's own ``player.yaml`` and otherwise derives one from
+    its plan (:mod:`rodeo.player.fromplan`), which is why :func:`setup_argv` hands it the
+    lab directory instead of naming a profile."""
+    from ..player.profile import has_profile
+
+    return from_git(inventory) or not has_profile(inventory.lab_profile or "")
+
+
+def unpublished_ui_keys(inventory: FleetInventory, rows: list[PlayerSetupRow]) -> tuple[str, ...]:
+    """The UI keys the hosts reported that the names already published do not cover.
+
+    Empty when the workshop has no player zone, when no host answered, or when the keys
+    were known before the deploy (a profile with a ``player.yaml``, or one whose own files
+    were derived from). Only a lab read on its host reaches here with something to add."""
+    from .dns import ui_keys
+
+    if inventory.player is None:
+        return ()
+    known = set(ui_keys(inventory))
+    found = {k for row in rows if row.ok for k in row.ui_keys}
+    return tuple(sorted(found - known))
+
+
 def require_track_ref(inventory: FleetInventory, track_ref: str | None) -> str | None:
-    """The pin a track needs, checked; None for a profile without a track, and for labs
-    that come from git: their chapters come with the lab, not from a track."""
-    if from_git(inventory):
+    """The pin a track needs, checked; None for a profile without a track, and for a lab
+    the host reads itself: its chapters come with the lab, not from a track."""
+    if reads_its_own_lab(inventory):
         return None
     prof = player_profile(inventory)
     if not prof.track_repo:
@@ -116,12 +158,12 @@ def require_safe_student_access(inventory: FleetInventory) -> None:
     practice: refuse unless every host has its own root key (per_host_ssh_key),
     so that root on one lab opens no other.
 
-    A lab from git is not described by its profile's player.yaml, and a player derived from
-    the lab never gives the student libvirt (:mod:`rodeo.player.fromplan`), so there is
-    nothing to check."""
+    A lab the host reads itself is not described by a bundled player.yaml, and a player
+    derived from the lab never gives the student libvirt (:mod:`rodeo.player.fromplan`), so
+    there is nothing to check."""
     from ..ssh_key import per_host_ssh_key
 
-    if from_git(inventory):
+    if reads_its_own_lab(inventory):
         return
     prof = player_profile(inventory)
     if prof.student_libvirt and inventory.provider and not per_host_ssh_key(inventory.provider):

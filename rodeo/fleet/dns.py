@@ -52,10 +52,31 @@ def lab_names(domain: str, pid: str, keys: tuple[str, ...] = ("hv", "rancher")) 
 
 
 def ui_keys(inventory: FleetInventory) -> tuple[str, ...]:
-    """The UI keys of this workshop's lab profile (its player.yaml)."""
-    from ..player.profile import load
+    """The UI keys this workshop's labs serve, for the names to publish.
 
-    return tuple(u.key for u in load(inventory.lab_profile).uis)
+    A profile that ships a ``player.yaml`` says so. A profile without one (a lab-in-a-box
+    lab) is derived from its own files: the same derivation each host does on the lab it
+    seeds (:mod:`rodeo.player.fromplan`), from the same files, so the keys agree. A lab
+    that comes from git has nothing to read here and gives none; its names are published
+    after ``rodeo fleet player-setup``, from the keys each host reports."""
+    from ..player.profile import has_profile, load
+
+    # The git source decides first: lab.profile may be there only to size the hosts, and
+    # naming its UIs would publish the wrong lab's names.
+    if inventory.lab_source or not inventory.lab_profile:
+        return ()
+    if has_profile(inventory.lab_profile):
+        return tuple(u.key for u in load(inventory.lab_profile).uis)
+    from ..labseed import resolve_profile_source
+    from ..player import fromplan
+
+    try:
+        lab = resolve_profile_source(inventory.lab_profile)
+        return tuple(u.key for u in fromplan.derive(lab).uis)
+    except (OSError, ValueError):
+        # Nothing readable to derive from: the player name alone is published, and the
+        # second pass after player-setup adds whatever the hosts report.
+        return ()
 
 
 def _txt_value(fleet: str, host_id: str, region: str = "") -> str:
@@ -128,19 +149,22 @@ def _require_player(inventory: FleetInventory) -> str:
 
 
 def plan_publish(inventory: FleetInventory, records: list[dict[str, Any]],
-                 hosts: list[FleetHost], is_live: Callable[[str, str], bool] | None = None
+                 hosts: list[FleetHost], is_live: Callable[[str, str], bool] | None = None,
+                 keys: tuple[str, ...] | None = None
                  ) -> tuple[list[dict[str, Any]], list[DnsRow]]:
     """UPSERTs for ``hosts`` and one row per host. Pure: no AWS calls.
 
     ``is_live(ip, region)`` says whether a live rodeo instance holds the
-    address; a host whose address is not live is reported as gone."""
+    address; a host whose address is not live is reported as gone.
+    ``keys`` overrides the UI keys to name, for the pass that publishes what the hosts
+    themselves reported (a lab read from git says what it serves only once it is up)."""
     domain = _require_player(inventory)
     by_name: dict[str, list[dict[str, Any]]] = {}
     for rr in records:
         by_name.setdefault(_fqdn(rr["Name"]), []).append(rr)
     changes: list[dict[str, Any]] = []
     rows: list[DnsRow] = []
-    keys = ui_keys(inventory)
+    keys = ui_keys(inventory) if keys is None else keys
     for host in hosts:
         pid = player_id(host)
         if not pid:
@@ -357,7 +381,7 @@ def publish_portal(inventory: FleetInventory, *, client: Any | None = None) -> D
 
 
 def publish(inventory: FleetInventory, *, host_ids: list[str] | None = None,
-            client: Any | None = None,
+            client: Any | None = None, keys: tuple[str, ...] | None = None,
             live_ips: Callable[[str], set[str]] | None = None) -> list[DnsRow]:
     domain = _require_player(inventory)
     hosts = [h for h in inventory.hosts if host_ids is None or h.id in set(host_ids)]
@@ -374,7 +398,7 @@ def publish(inventory: FleetInventory, *, host_ids: list[str] | None = None,
             seen[region] = (live_ips or live_rodeo_ips)(region)
         return ip in seen[region]
 
-    changes, rows = plan_publish(inventory, _all_records(client, zone_id), hosts, is_live)
+    changes, rows = plan_publish(inventory, _all_records(client, zone_id), hosts, is_live, keys)
     if changes:
         _apply(client, zone_id, changes, f"rodeo fleet dns {inventory.name}")
     return rows

@@ -172,16 +172,28 @@ def test_track_variables_follow_the_profile(tmp_path, monkeypatch):
 
 
 def test_fleet_names_the_profile_only_when_it_is_not_the_default(monkeypatch):
+    """A profile with a player.yaml is named (the default one implicitly, for hosts on an
+    older rodeo). A profile without one, and no profile at all, hand the host the lab: it
+    reads the lab's own player.yaml, else derives from its plan."""
     from types import SimpleNamespace
 
     from rodeo.fleet import player as fp
 
     host = SimpleNamespace(id="s1", labels={})
-    for lab_profile, expect in (("virt-rodeo", None), (None, None), ("suse-edge", "suse-edge")):
+    cases = (
+        ("virt-rodeo", None, False),      # has player.yaml, is the default: named implicitly
+        ("suse-edge", "suse-edge", False),  # has player.yaml: named
+        ("smlm-workshop", None, True),    # no player.yaml: the host reads the lab
+        (None, None, True),               # nothing to name at all
+    )
+    for lab_profile, expect, reads_lab in cases:
         monkeypatch.setattr("rodeo.player.profile.has_profile", lambda n, *a: n in ("virt-rodeo", "suse-edge"))
-        inv = SimpleNamespace(player=None, lab_profile=lab_profile)
+        inv = SimpleNamespace(player=None, lab_profile=lab_profile, lab_source=None, lab_dir="/root/lab")
         argv = fp.setup_argv(inv, host, SHA)
         assert (argv[argv.index("--profile") + 1] if "--profile" in argv else None) == expect
+        assert ("--chapters" in argv) is reads_lab
+        if reads_lab:
+            assert argv[argv.index("--chapters") + 1] == "/root/lab"
 
 
 def test_a_lab_reads_the_player_yaml_it_carries(tmp_path):

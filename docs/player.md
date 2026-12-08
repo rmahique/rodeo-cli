@@ -163,6 +163,20 @@ The plan is read without resolving `??` references, so a credential is carried
 as the name of its key in `secrets.yaml`, never as a value, and a password
 written straight into a plan is not carried at all.
 
+### A whole fleet of them
+
+`rodeo fleet player-setup` hands each host the lab (`--chapters <lab.dir>`) whenever the
+workshop's content is not described by a bundled `player.yaml`: a lab-in-a-box lab, and a
+lab cloned from `lab.source`, whose `lab.profile` may be there only to size the hosts. The
+host then reads that lab, so every student sees their own lab's UI instead of the default
+profile's.
+
+The public names keep their usual shape, `<ui>-<id>.<domain>`. For a profile-seeded lab
+`rodeo fleet dns` knows them before the deploy, deriving the UI keys from the profile's own
+files — the same files the host will read. A lab from git says what it serves only once it
+is up, so its UI names are published after `player-setup`, from what each host reports; the
+per-event `*.<domain>` certificate already covers them.
+
 A lab that serves no product UI is fine: the player shows its chapters, a
 terminal and the credentials, and stays the only public listener on the host.
 A UDP service is not a UI. An exposed service pointing at a node the lab has no

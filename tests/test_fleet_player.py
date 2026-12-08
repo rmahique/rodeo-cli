@@ -86,12 +86,48 @@ def test_player_setup_without_a_track_needs_no_ref_and_names_the_profile(tmp_pat
     assert seen == [["rodeo", "player", "setup", "--json", "--profile", "virt-workshop"]]
 
 
-def test_player_setup_refuses_a_profile_without_player_yaml(tmp_path):
-    with pytest.raises(ConfigError, match="no player.yaml"):
-        fpl.fleet_player_setup(_inv(tmp_path, player=True, profile="smlm-workshop"))
+def test_a_profile_without_player_yaml_is_read_from_the_lab_on_each_host(tmp_path, monkeypatch):
+    """A lab-in-a-box lab (or a rodeo from the Builder) has no bundled player.yaml: the host
+    is handed the lab instead of a profile name, so it shows that lab's own UIs rather than
+    the default profile's."""
+    seen = []
+    monkeypatch.setattr(fpl, "run_remote", lambda inventory, host, argv, **k: seen.append(argv) or RemoteResult(
+        host.id, 0, json.dumps({"player": "https://x/", "chapters": 3}) + "\n", ""))
+    inv = _inv(tmp_path, player=True, hosts=1, profile="smlm-workshop")
+    assert fpl.reads_its_own_lab(inv) is True
+    rows = fpl.fleet_player_setup(inv)
+    assert rows[0].ok
+    assert seen == [["rodeo", "player", "setup", "--json", "--chapters", "/root/lab"]]
 
 
-def test_a_lab_from_git_is_read_on_its_host_rather_than_from_a_bundled_profile(tmp_path):
+def test_a_lab_from_git_is_read_from_the_clone_not_from_the_sizing_profile(tmp_path, monkeypatch):
+    """lab.profile may be there only to size the hosts, and it may well have a player.yaml
+    of its own; naming it would show the wrong lab's UIs."""
+    seen = []
+    monkeypatch.setattr(fpl, "run_remote", lambda inventory, host, argv, **k: seen.append(argv) or RemoteResult(
+        host.id, 0, json.dumps({"player": "https://x/", "chapters": 3}) + "\n", ""))
+    inv = _inv(tmp_path, player=True, hosts=1, profile="harvester",
+               source="https://github.com/me/my-rodeo.git")
+    from rodeo.player.profile import has_profile
+
+    assert has_profile("harvester"), "the sizing profile does have a player.yaml"
+    fpl.fleet_player_setup(inv)
+    assert seen == [["rodeo", "player", "setup", "--json", "--chapters", "/root/lab"]]
+    assert "--profile" not in seen[0]
+
+
+def test_a_lab_in_a_box_lab_shows_its_own_ui(tmp_path, monkeypatch):
+    """What the host derives from the lab it was handed: smlm-workshop's web UI, not
+    Harvester and Rancher."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    from rodeo.labseed import seed_lab
+    from rodeo.player import fromplan
+
+    lab = seed_lab("smlm-workshop", tmp_path / "lab")
+    assert [u.key for u in fromplan.derive(lab).uis] == ["smlmweb"]
+
+
+def test_a_lab_from_git_asks_for_neither_a_track_pin_nor_a_bundled_player_yaml(tmp_path):
     """Its chapters and its UIs come with the lab, so neither a track pin nor a player.yaml
     for lab.profile is asked for here: each host derives the player from what it cloned."""
     inv = _inv(tmp_path, player=True, profile="smlm-workshop",
@@ -136,3 +172,60 @@ def test_a_libvirt_profile_needs_one_root_key_per_host(tmp_path, monkeypatch):
 def replace_libvirt(prof):
     from dataclasses import replace
     return replace(prof, student_libvirt=True)
+
+
+@pytest.fixture
+def no_cert_needed(monkeypatch):
+    """The wildcard certificate `fleet cert` makes: these tests are about the names."""
+    from rodeo.fleet import cert as fcert
+
+    monkeypatch.setattr(fcert, "bundle_for_push", lambda domain, staging=False: "PEM")
+
+
+def _inv_with_zone(tmp_path, **lab):
+    """An inventory with a real player zone, so the published names matter."""
+    data = {
+        "name": "ws", "lab": {"dir": "/root/lab", **lab},
+        "player": {"domain": "labs.example.com"},
+        "hosts": [{"id": "lab-1", "ssh": "10.0.0.1", "public_ip": "10.0.0.1",
+                   "labels": {"player_id": "af32xyz1"}}],
+    }
+    p = tmp_path / "zone.yaml"
+    p.write_text(yaml.safe_dump(data))
+    return load_inventory(p)
+
+
+def test_the_keys_a_host_reports_are_the_ones_still_to_publish(tmp_path, monkeypatch, no_cert_needed):
+    """A lab read on its host says what it serves only once it is up: those keys are what
+    the pass after player-setup has to name."""
+    monkeypatch.setattr(fpl, "run_remote", lambda inventory, host, argv, **k: RemoteResult(
+        host.id, 0, json.dumps({"player": "https://x/", "chapters": 2,
+                                "uis": [{"key": "smlmweb", "label": "SMLM", "url": "https://u/"}]}) + "\n", ""))
+    inv = _inv_with_zone(tmp_path, profile="harvester", source="https://github.com/me/my-rodeo.git")
+    rows = fpl.fleet_player_setup(inv)
+    assert rows[0].ui_keys == ("smlmweb",)
+    assert fpl.unpublished_ui_keys(inv, rows) == ("smlmweb",)
+
+
+def test_keys_already_named_before_the_deploy_need_no_second_pass(tmp_path, monkeypatch, no_cert_needed):
+    monkeypatch.setattr(fpl, "run_remote", lambda inventory, host, argv, **k: RemoteResult(
+        host.id, 0, json.dumps({"player": "https://x/", "chapters": 0,
+                                "uis": [{"key": "hv", "label": "Harvester", "url": "https://u/"}]}) + "\n", ""))
+    inv = _inv_with_zone(tmp_path, profile="harvester")
+    rows = fpl.fleet_player_setup(inv, track_ref=SHA)
+    assert rows[0].ui_keys == ("hv",)
+    assert fpl.unpublished_ui_keys(inv, rows) == (), "fleet dns published hv before the deploy"
+
+
+def test_a_fleet_without_a_player_zone_publishes_nothing(tmp_path):
+    inv = _inv(tmp_path, player=False, hosts=1, profile="smlm-workshop")
+    assert fpl.unpublished_ui_keys(inv, [fpl.PlayerSetupRow("lab-1", True, ui_keys=("smlmweb",))]) == ()
+
+
+def test_an_older_host_that_reports_no_uis_is_not_an_error(tmp_path, monkeypatch, no_cert_needed):
+    monkeypatch.setattr(fpl, "run_remote", lambda inventory, host, argv, **k: RemoteResult(
+        host.id, 0, json.dumps({"player": "https://x/", "chapters": 0}) + "\n", ""))
+    inv = _inv_with_zone(tmp_path, profile="smlm-workshop")
+    rows = fpl.fleet_player_setup(inv)
+    assert rows[0].ok and rows[0].ui_keys == ()
+    assert fpl.unpublished_ui_keys(inv, rows) == ()

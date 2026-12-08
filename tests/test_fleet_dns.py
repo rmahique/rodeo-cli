@@ -472,3 +472,64 @@ def _every_host_live(monkeypatch):
     """No AWS in unit tests: unless a test passes live_ips, every address is live."""
     monkeypatch.setattr(dns, "live_rodeo_ips", lambda region, ec2=None: {
         *(f"203.0.113.{i}" for i in range(256)), "198.51.100.9"})
+
+
+# ── which UI names a workshop publishes ───────────────────────────────────────
+
+
+def _inv_for(tmp_path, **lab):
+    import yaml
+
+    from rodeo.fleet.inventory import load_inventory
+
+    p = tmp_path / "workshop.yaml"
+    p.write_text(yaml.safe_dump({
+        "name": "ws",
+        "lab": {"dir": "/root/lab", **lab},
+        "player": {"domain": "labs.example.com"},
+        "hosts": [{"id": "lab-01", "ssh": "10.0.0.1", "public_ip": "203.0.113.1"}],
+    }))
+    return load_inventory(p)
+
+
+def test_a_profile_with_a_player_yaml_names_its_own_uis(tmp_path):
+    from rodeo.fleet.dns import ui_keys
+
+    assert ui_keys(_inv_for(tmp_path, profile="harvester")) == ("hv", "rancher")
+
+
+def test_a_lab_in_a_box_profile_is_derived_from_its_own_files(tmp_path):
+    """No player.yaml to read, but the same files the host will seed are right here, so the
+    keys the host derives are known before the deploy."""
+    from rodeo.fleet.dns import ui_keys
+
+    assert ui_keys(_inv_for(tmp_path, profile="smlm-workshop")) == ("smlmweb",)
+
+
+def test_a_lab_from_git_names_no_ui_rather_than_the_sizing_profiles(tmp_path):
+    """Its content is only on the hosts, and lab.profile may be there just to size them:
+    harvester's own player.yaml names hv and rancher, which this lab may not serve at all.
+    The player name is still published; the UI names follow once each host reports them."""
+    from rodeo.fleet.dns import ui_keys
+
+    assert ui_keys(_inv_for(tmp_path, profile="harvester",
+                            source="git:https://example.com/w.git")) == ()
+
+
+def test_a_profile_that_is_not_installed_names_no_ui_rather_than_crashing(tmp_path):
+    from rodeo.fleet.dns import ui_keys
+
+    assert ui_keys(_inv_for(tmp_path, profile="not-a-profile-here")) == ()
+
+
+def test_the_keys_to_name_can_be_given_instead_of_read(tmp_path):
+    """The pass after player-setup publishes what the hosts reported."""
+    from rodeo.fleet.dns import plan_publish
+
+    inv = _inv_for(tmp_path, profile="harvester", source="git:https://example.com/w.git")
+    host = inv.hosts[0]
+    object.__setattr__(host, "labels", {"player_id": "af32xyz1"}) if hasattr(host, "__dataclass_fields__") else None
+    host.labels["player_id"] = "af32xyz1"
+    _, rows = plan_publish(inv, [], [host], lambda ip, region: True, ("smlmweb",))
+    assert rows[0].ok
+    assert sorted(rows[0].names) == ["af32xyz1.labs.example.com", "smlmweb-af32xyz1.labs.example.com"]
