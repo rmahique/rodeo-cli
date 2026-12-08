@@ -8,6 +8,7 @@ keeps its own env-var form for CI; this is the beginner path.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -43,6 +44,33 @@ PROFILE_ALIASES = {
 }
 
 _LAB_MARKERS = ("rodeo-plan.yaml", "definition.yaml")
+
+
+# `rodeo fleet` sets this on the command it runs on each lab host, so the plan that host
+# seeds names a zone no other lab in the fleet uses (see rodeo.fleet.inventory's
+# lab_zone_id). It is the fleet's channel, not an option an operator passes to rodeo up.
+# Several copies of one lab on a single host are a different axis, prefixed instead of
+# suffixed and driven by the plan's `instance:` (see rodeo.instances.domain_name).
+LAB_ZONE_SUFFIX_ENV = "RODEO_LAB_ZONE_SUFFIX"
+LAB_ZONE_SUFFIX_RE = re.compile(r"^[a-z0-9]{2,16}$")
+# Where the seeded plan keeps it, under `network:`, so every later read of the lab agrees.
+LAB_ZONE_ID_KEY = "lab_zone_id"
+DEFAULT_DNS_DOMAIN = "rodeo.lab"
+
+
+def zone_with_suffix(zone: str, suffix: str) -> str:
+    """*zone* with ``-<suffix>`` on its first label: ``vertextrust.bank`` ->
+    ``vertextrust-af32.bank``. The TLD is kept, so the lab's own zone stays the shape its
+    chapters and guide show. Idempotent: a zone already carrying the suffix is returned as
+    it is. An empty or malformed *suffix* leaves the zone alone, and so does an empty zone."""
+    base = str(zone or "").strip()
+    suffix = str(suffix or "").strip()
+    if not base or not LAB_ZONE_SUFFIX_RE.match(suffix):
+        return base
+    head, _, rest = base.partition(".")
+    if head.endswith("-" + suffix):
+        return base
+    return f"{head}-{suffix}" + (f".{rest}" if rest else "")
 
 
 def canonical_profile(name: str | None, *, warn: bool = True) -> str | None:
@@ -373,6 +401,21 @@ def normalize_plan(
         raise ValueError(f"Unknown deployment_target: {deployment_target!r}")
     data["deployment_target"] = deployment_target
 
+    # One zone per lab when the fleet asked for it: the plan this host seeds names it, so
+    # everything that reads the plan later (the phases, lab-in-a-box's lab.json, the story's
+    # facts) agrees without being told again.
+    suffix = os.environ.get(LAB_ZONE_SUFFIX_ENV, "")
+    if LAB_ZONE_SUFFIX_RE.match(suffix or ""):
+        net = data.get("network")
+        if not isinstance(net, dict):
+            net = {}
+            data["network"] = net
+        net["dns_domain"] = zone_with_suffix(str(net.get("dns_domain") or DEFAULT_DNS_DOMAIN), suffix)
+        # Recorded, not only applied: the topology's own domain is suffixed from here every
+        # time the lab is read (rodeo.inventory.build_inventory), so a later `rodeo deploy`
+        # names what the running lab already answers for, with no environment to remember.
+        net[LAB_ZONE_ID_KEY] = suffix
+
     # Single-disk hosts: never inherit a hard-coded device like /dev/nvme1n1.
     storage = data.get("storage")
     if isinstance(storage, dict) and storage.get("device"):
@@ -387,8 +430,6 @@ def normalize_plan(
                 creds[key] = f"??{key}"
 
     if deployment_target == "instruqt":
-        import os
-
         from .sizing import apply_instruqt_resource_presets, flavor_counts_from_definition
 
         counts = flavor_counts_from_definition(plan_path.parent / "definition.yaml")

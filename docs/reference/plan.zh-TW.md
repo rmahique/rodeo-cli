@@ -465,8 +465,12 @@ plan 不帶憑證，所以這裡的 `domain` 一律代表那種 proxy（`rodeo p
 | 欄位 | 預設值 | 說明 |
 |-------|---------|-------|
 | `vip` | `192.168.122.10` | Harvester 叢集 VIP。必須與節點在同一個 `/24`，但在 DHCP 範圍之外。 |
+| `dns_domain` | `rodeo.lab` | 這個 lab 自己的名稱所在的網域。 |
+| `lab_zone_id` | 未設定 | 四個字元，讓這個 lab 的網域成為自己的：`vertextrust.bank` 會變成 `vertextrust-af32.bank`，plan 與拓撲都一樣。`rodeo fleet` 在為每個 lab 建立檔案時寫入，因此同一場工作坊的兩個 lab 不會回應相同的名稱。只寫入一次並保留，之後的執行才會沿用 lab 已經在回應的名稱。不需要手動設定。 |
 
-大部分網路拓撲（CIDR、gateway、DNS 網域、每個節點的 IP）都在 `definition.yaml`。
+大部分網路拓撲（CIDR、gateway、每個節點的 IP）都在 `definition.yaml`。
+同一台主機上執行多份相同的 lab 是另一個軸：`instance: N` 改為在前面加上
+子網域（`i1.rodeo.lab`），請見本頁的 `lab_in_a_box` 一節。
 
 ### `storage`
 

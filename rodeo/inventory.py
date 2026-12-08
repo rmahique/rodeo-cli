@@ -23,6 +23,7 @@ import uuid
 import yaml
 
 from .config_dir import load_config_dir
+from .labseed import DEFAULT_DNS_DOMAIN, LAB_ZONE_ID_KEY, zone_with_suffix
 
 # Base location for platform definition files (packaged with the wheel)
 _DATA_ROOT = Path(__file__).parent / "data" / "platforms"
@@ -105,6 +106,16 @@ def build_inventory(cfg: dict) -> dict:
         if lab is not None:
             topology = topology_from_lab(topology, lab)
         topology = apply_to_topology(topology, instance_number(cfg), port_stride(cfg))
+
+    # One zone per lab, when the plan records an id for it (rodeo fleet gives each lab its
+    # own; rodeo.labseed writes it). The topology keeps its own base name and takes the same
+    # suffix, so the lab's names differ from every other lab's without the two files having
+    # to agree on a zone. Several copies on one host are a different axis, prefixed above.
+    zone_id = str((cfg.get("network") or {}).get(LAB_ZONE_ID_KEY) or "")
+    if zone_id:
+        net = dict(topology.get("network") or {})
+        net["domain"] = zone_with_suffix(str(net.get("domain") or DEFAULT_DNS_DOMAIN), zone_id)
+        topology = {**topology, "network": net}
 
     raw_nodes = topology.get("nodes", [])
     node_templates = topology.get("node_templates", {})

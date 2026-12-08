@@ -157,6 +157,18 @@ hosts:
 驗證採 fail-closed：`id` 不可重複、`ssh` 必填、`lab.dir` 必填。
 `lab.source` 或 `lab.profile` 只有在 **deploy**／**retry** 時才是必填。
 
+### 每個 lab 都有自己的網域 { #a-zone-of-its-own-for-every-lab }
+
+`rodeo fleet deploy` 會給每個 lab 一組四個字元的 `labels.lab_zone_id`，並保存在
+`workshop.yaml` 裡。該 lab 用這組 id 建立自己的 plan，因此它自己的網域會是
+`vertextrust-af32.bank`，而同一場工作坊的另一個 lab 則是 `vertextrust-be38.bank`。
+這樣 lab 內部的名稱就只屬於那位學員：兩個 lab 可以共用同一台 DNS 解析伺服器，
+而章節裡提到的主機名稱也只會指向一台機器。
+
+這組 id 是隨機的，而且只寫入一次。不需要重新部署就會固定下來，之後在主機上執行
+`rodeo deploy` 會從 plan 讀回同一組值，所以 lab 會持續回應指南上所顯示的名稱。
+對外的 player 名稱完全不受影響：它們本來就帶著每個 lab 自己的 `player_id`。
+
 ---
 
 ## F1：doctor 與 status { #f1-doctor-and-status }

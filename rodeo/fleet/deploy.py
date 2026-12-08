@@ -10,10 +10,11 @@ from typing import Any
 
 from ..config import ConfigError
 from ..deployment import hostjob
+from ..labseed import LAB_ZONE_SUFFIX_ENV, LAB_ZONE_SUFFIX_RE
 from .bootstrap import bootstrap_script
 from .fanout import fanout
 from ..service.status import cacheable_phases_complete, phase_is_no_cache
-from .inventory import FleetHost, FleetInventory, require_deploy_config
+from .inventory import FleetHost, FleetInventory, ensure_lab_zone_ids, require_deploy_config
 from .job import FleetJob, HostJobRecord, job_path_for, new_job, save_job
 from .ssh_exec import run_remote
 from .sync import sync_script
@@ -50,8 +51,12 @@ def student_key_script(inventory: FleetInventory) -> str:
     )
 
 
-def start_up_script(inventory: FleetInventory, session: str) -> str:
-    """Detached tmux running ``rodeo up --yes --no-tmux`` in lab.dir."""
+def start_up_script(inventory: FleetInventory, session: str, zone_id: str = "") -> str:
+    """Detached tmux running ``rodeo up --yes --no-tmux`` in lab.dir.
+
+    *zone_id* is this lab's own id (``labels.lab_zone_id``): it reaches the seeding as
+    :data:`rodeo.labseed.LAB_ZONE_SUFFIX_ENV`, so the plan the host writes names a zone no
+    other lab in the fleet uses and nothing has to edit that plan afterwards."""
     lab = shlex.quote(inventory.lab_dir)
     target = shlex.quote(inventory.lab_target)
     # Profile only when seeding via profile; git labs already have a plan.
@@ -63,7 +68,11 @@ def start_up_script(inventory: FleetInventory, session: str) -> str:
     trust_bits = ""
     if inventory.lab_source:
         trust_bits = f"{{ rodeo trust --yes --config-dir {lab} >/dev/null 2>&1 || true; }} && "
-    steps_q = f"{student_key_script(inventory)}{trust_bits}"
+    # Last, so it prefixes the command itself: `... && VAR=af32 rodeo up --yes ...`.
+    zone_bits = ""
+    if LAB_ZONE_SUFFIX_RE.match(zone_id or ""):
+        zone_bits = f"{LAB_ZONE_SUFFIX_ENV}={shlex.quote(zone_id)} "
+    steps_q = f"{student_key_script(inventory)}{trust_bits}{zone_bits}"
     return hostjob.tmux_job(
         lab, steps_q,
         f"{profile_bits}--dir {lab} --target {target} ", session,
@@ -95,13 +104,13 @@ def push_operator_secrets(inventory: FleetInventory, host: FleetHost, lines: str
                       timeout=timeout, stdin=lines)
 
 
-def deploy_remote_script(inventory: FleetInventory, session: str) -> str:
+def deploy_remote_script(inventory: FleetInventory, session: str, zone_id: str = "") -> str:
     """Full per-host recipe: bootstrap → sync → start tmux up."""
     return (
         f"set -euo pipefail; "
         f"{bootstrap_script(inventory)}; "
         f"{sync_script(inventory)}; "
-        f"{start_up_script(inventory, session)}"
+        f"{start_up_script(inventory, session, zone_id)}"
     )
 
 
@@ -119,6 +128,7 @@ def _deploy_one(
     inventory: FleetInventory,
     host: FleetHost,
     *,
+    zone_id: str = "",
     timeout: float,
     force: bool,
 ) -> HostDeployResult:
@@ -130,7 +140,7 @@ def _deploy_one(
         if skip is not None:
             return skip
 
-    script = deploy_remote_script(inventory, session)
+    script = deploy_remote_script(inventory, session, zone_id)
     result = run_remote(
         inventory,
         host,
@@ -229,6 +239,10 @@ def fleet_deploy(
     require_trusted_source(inventory)
     workers = concurrency if concurrency is not None else inventory.deploy_concurrency
     path = job_path_for(inventory_path)
+    # One zone per lab, allocated once and kept in workshop.yaml, so a redeploy keeps the
+    # names the lab's own chapters and guide show. Read from the file rather than from the
+    # hosts in memory, which were parsed before this call could add any.
+    zone_ids = ensure_lab_zone_ids(inventory_path)
 
     if merge_job is None:
         job = new_job(
@@ -260,7 +274,7 @@ def fleet_deploy(
                 return HostDeployResult(id=h.id, ok=False, state="failed",
                                         error=f"could not copy operator secrets: {pushed.stderr[:200]}",
                                         tmux=None, detail=None)
-        return _deploy_one(inventory, h, timeout=timeout, force=force)
+        return _deploy_one(inventory, h, zone_id=zone_ids.get(h.id, ""), timeout=timeout, force=force)
 
     results = fanout(hosts, _work, concurrency=workers)
     for r in results:

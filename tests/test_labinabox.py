@@ -162,3 +162,18 @@ def test_export_cmd_fails_cleanly_on_pxe_profile(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["export"])
     assert result.exit_code == 1
     assert "PXE" in result.output
+
+
+def test_lab_json_names_the_zone_this_lab_was_given(tmp_path, monkeypatch):
+    """A fleet gives every lab its own zone; lab-in-a-box builds its hostnames from
+    common.mydomain, so that is where the lab's zone has to arrive."""
+    from rodeo.config import load_config
+    from rodeo.labinabox import build_lab_json
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV, seed_lab
+
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "af32")
+    lab = seed_lab("smlm-workshop", tmp_path / "lab")
+    cfg = load_config(lab / "rodeo-plan.yaml")
+    cfg["config_dir"] = str(lab)
+    built, _ = build_lab_json(cfg, skip_unsupported=True)
+    assert built["common"]["mydomain"] == "rodeo-af32.lab"

@@ -160,6 +160,19 @@ hosts:
 Validation is fail-closed: unique `id`, required `ssh`, required `lab.dir`.
 `lab.source` or `lab.profile` is required only for **deploy** / **retry**.
 
+### A zone of its own for every lab
+
+`rodeo fleet deploy` gives each lab a four-character `labels.lab_zone_id` and keeps
+it in `workshop.yaml`. The lab seeds its plan with that id, so its own zone becomes
+`vertextrust-af32.bank` where another lab of the same workshop has
+`vertextrust-be38.bank`. The names inside a lab are then that student's alone: two
+labs can share a resolver, and a chapter that names a host names one machine.
+
+The id is random and written once. Nothing has to be redeployed for it to stick, and
+a later `rodeo deploy` on a host reads it back out of the plan, so a lab keeps
+answering for the names its guide shows. Public player names are untouched: those
+already carry each lab's own `player_id`.
+
 ---
 
 ## F1: doctor and status

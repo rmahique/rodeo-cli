@@ -141,3 +141,50 @@ def test_fleet_status_ok_when_rodeo_up_succeeded(tmp_path, monkeypatch):
     res = _status_cli(tmp_path, monkeypatch, 0)
     assert res.exit_code == 0, res.output
     assert "failed" not in res.output
+
+
+# ── one zone per lab (rodeo.labseed.LAB_ZONE_SUFFIX_ENV) ──────────────────────
+
+
+def test_the_host_command_hands_rodeo_up_this_labs_own_zone(tmp_path):
+    """The seeding reads it, so the plan the host writes names that zone: nothing edits a
+    plan afterwards, and the value prefixes the command rather than leaking into the shell."""
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    script = start_up_script(_inv(tmp_path), "rodeo-fleet-demo-h1", "af32")
+    assert f"{LAB_ZONE_SUFFIX_ENV}=af32 rodeo up --yes --no-tmux" in script
+
+
+def test_a_lab_with_no_zone_of_its_own_is_started_exactly_as_before(tmp_path):
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    for zone_id in ("", "nope-", "A1B2"):
+        script = start_up_script(_inv(tmp_path), "rodeo-fleet-demo-h1", zone_id)
+        assert LAB_ZONE_SUFFIX_ENV not in script
+        assert "&& rodeo up --yes --no-tmux" in script
+
+
+def test_every_lab_of_a_fleet_gets_its_own_zone_id_once_and_keeps_it(tmp_path):
+    import yaml
+
+    from rodeo.fleet.inventory import ensure_lab_zone_ids, lab_zone_id, load_inventory
+
+    p = tmp_path / "workshop.yaml"
+    p.write_text(textwrap.dedent("""
+        name: demo
+        lab: {dir: /root/lab, profile: virt-workshop}
+        hosts:
+          - {id: lab-01, ssh: 10.0.0.1}
+          - {id: lab-02, ssh: 10.0.0.2}
+          - {id: lab-03, ssh: 10.0.0.3}
+    """))
+    first = ensure_lab_zone_ids(p)
+    assert sorted(first) == ["lab-01", "lab-02", "lab-03"]
+    assert len(set(first.values())) == 3, "no two labs of one workshop share a zone"
+    assert all(len(v) == 4 and v[0].isalpha() for v in first.values())
+    assert ensure_lab_zone_ids(p) == first, "allocated once, then kept"
+    written = yaml.safe_load(p.read_text())
+    assert written["hosts"][0]["labels"]["lab_zone_id"] == first["lab-01"]
+    assert lab_zone_id(load_inventory(p).hosts[0]) == first["lab-01"]
+    # The player's own id is a different identity: public names keep their shape.
+    assert "player_id" not in written["hosts"][0]["labels"]

@@ -101,6 +101,11 @@ class PlayerConfig:
 
 PLAYER_ID_LABEL = "player_id"
 _PLAYER_ID_RE = re.compile(r"^[a-z][a-z0-9]{7}$")
+# The lab's own zone, not a public name: it suffixes network.dns_domain on the host
+# (rodeo.labseed.zone_with_suffix), so two labs sharing a resolver do not answer for the
+# same names. Short, because it reads in every FQDN inside the lab.
+LAB_ZONE_LABEL = "lab_zone_id"
+_LAB_ZONE_RE = re.compile(r"^[a-z][a-z0-9]{3}$")
 
 
 def _parse_player(raw: Any) -> PlayerConfig | None:
@@ -178,18 +183,33 @@ def portal_fqdn(inventory: FleetInventory) -> str | None:
     return portal.fqdn
 
 
-def ensure_player_ids(inventory_path: Path) -> dict[str, str]:
-    """Give every host in workshop.yaml a random ``labels.player_id``; keep existing ones.
+def lab_zone_id(host: FleetHost) -> str | None:
+    """The host's ``labels.lab_zone_id``, or None when it has none yet."""
+    zid = host.labels.get(LAB_ZONE_LABEL)
+    return zid if zid and _LAB_ZONE_RE.match(zid) else None
 
-    Random, not a sequence: ``lab-01`` is guessable. The lab cookie is the
-    real gate; the id is the second one. Returns ``{host id: player id}``."""
+
+def ensure_lab_zone_ids(inventory_path: Path) -> dict[str, str]:
+    """Give every host in workshop.yaml a random ``labels.lab_zone_id``; keep existing ones.
+
+    Kept once written, so a lab's own zone survives a redeploy and the names in its
+    chapters stay true. Random rather than a sequence, for the same reason
+    :func:`ensure_player_ids` is, and unique within this workshop. Returns
+    ``{host id: lab zone id}``."""
+    return _ensure_ids(inventory_path, LAB_ZONE_LABEL, _LAB_ZONE_RE, 4)
+
+
+def _ensure_ids(inventory_path: Path, label: str, shape: re.Pattern[str], length: int) -> dict[str, str]:
+    """Give every host in workshop.yaml a random *label* of *length* characters, keeping any
+    that is already there and matches *shape*. Written once, so the id a lab is known by does
+    not change under it. Returns ``{host id: id}``."""
     import secrets
     import string
 
     p = Path(inventory_path).expanduser().resolve()
     raw = yaml.safe_load(p.read_text()) or {}
     hosts = raw.get("hosts") or []
-    used = {str((h.get("labels") or {}).get(PLAYER_ID_LABEL)) for h in hosts if isinstance(h, dict)}
+    used = {str((h.get("labels") or {}).get(label)) for h in hosts if isinstance(h, dict)}
     out: dict[str, str] = {}
     changed = False
     alphabet = string.ascii_lowercase + string.digits
@@ -197,20 +217,29 @@ def ensure_player_ids(inventory_path: Path) -> dict[str, str]:
         if not isinstance(entry, dict) or not entry.get("id"):
             continue
         labels = dict(entry.get("labels") or {})
-        pid = str(labels.get(PLAYER_ID_LABEL) or "")
-        if not _PLAYER_ID_RE.match(pid):
+        value = str(labels.get(label) or "")
+        if not shape.match(value):
             while True:
-                pid = secrets.choice(string.ascii_lowercase) + "".join(secrets.choice(alphabet) for _ in range(7))
-                if pid not in used:
+                value = secrets.choice(string.ascii_lowercase) + "".join(
+                    secrets.choice(alphabet) for _ in range(length - 1))
+                if value not in used:
                     break
-            used.add(pid)
-            labels[PLAYER_ID_LABEL] = pid
+            used.add(value)
+            labels[label] = value
             entry["labels"] = labels
             changed = True
-        out[str(entry["id"])] = pid
+        out[str(entry["id"])] = value
     if changed:
         p.write_text(yaml.dump(raw, default_flow_style=False, sort_keys=False))
     return out
+
+
+def ensure_player_ids(inventory_path: Path) -> dict[str, str]:
+    """Give every host in workshop.yaml a random ``labels.player_id``; keep existing ones.
+
+    Random, not a sequence: ``lab-01`` is guessable. The lab cookie is the
+    real gate; the id is the second one. Returns ``{host id: player id}``."""
+    return _ensure_ids(inventory_path, PLAYER_ID_LABEL, _PLAYER_ID_RE, 8)
 
 
 def _parse_portal(raw: Any, base: Path, provider: dict[str, Any] | None) -> PortalConfig | None:

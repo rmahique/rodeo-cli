@@ -1,6 +1,7 @@
 """Seeding a beginner-safe lab from a bundled example."""
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from rodeo.labseed import (
@@ -357,3 +358,121 @@ def test_reseeding_leaves_an_existing_plan_alone(tmp_path):
     seed_lab("rancher", lab, force=False)
     assert yaml.safe_load(plan.read_text())["storage"]["device"] == "/dev/nvme1n1"
     assert is_lab_trusted(lab)
+
+
+# ── one zone per lab, asked for by rodeo fleet ────────────────────────────────
+
+
+def test_a_zone_keeps_its_tld_and_suffixes_the_name_the_lab_is_known_by():
+    from rodeo.labseed import zone_with_suffix
+
+    assert zone_with_suffix("vertextrust.bank", "af32") == "vertextrust-af32.bank"
+    assert zone_with_suffix("rodeo.lab", "be38") == "rodeo-be38.lab"
+    assert zone_with_suffix("a.b.c.d", "q7x1") == "a-q7x1.b.c.d"
+    assert zone_with_suffix("single", "q7x1") == "single-q7x1"
+
+
+def test_a_zone_already_carrying_its_suffix_is_left_alone():
+    """Seeding runs again on a redeploy, and the lab's names must not grow every time."""
+    from rodeo.labseed import zone_with_suffix
+
+    once = zone_with_suffix("vertextrust.bank", "af32")
+    assert zone_with_suffix(once, "af32") == once
+    assert zone_with_suffix(once, "be38") == "vertextrust-af32-be38.bank", "a new id does rename it"
+
+
+@pytest.mark.parametrize("suffix", ["", "A1B2", "x", "with-dash", "toolongtobeanidentifier"])
+def test_a_suffix_a_zone_could_not_hold_changes_nothing(suffix):
+    from rodeo.labseed import zone_with_suffix
+
+    assert zone_with_suffix("rodeo.lab", suffix) == "rodeo.lab"
+
+
+def test_the_seeded_plan_names_the_zone_the_fleet_asked_for(tmp_path, monkeypatch):
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "af32")
+    lab = seed_lab("virt-workshop-2n", tmp_path / "lab")
+    plan = yaml.safe_load((lab / "rodeo-plan.yaml").read_text())
+    assert plan["network"]["dns_domain"] == "vertextrust-af32.bank"
+
+
+def test_a_plan_with_no_zone_of_its_own_gets_one_rather_than_the_shared_default(tmp_path, monkeypatch):
+    """rodeo.lab is the default every lab would otherwise answer for."""
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV, normalize_plan
+
+    plan = tmp_path / "rodeo-plan.yaml"
+    plan.write_text(yaml.safe_dump({"name": "x", "type": "rancher"}))
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "be38")
+    normalize_plan(plan)
+    assert yaml.safe_load(plan.read_text())["network"]["dns_domain"] == "rodeo-be38.lab"
+
+
+def test_without_the_fleet_a_lab_keeps_the_zone_its_profile_chose(tmp_path, monkeypatch):
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    monkeypatch.delenv(LAB_ZONE_SUFFIX_ENV, raising=False)
+    lab = seed_lab("virt-workshop-2n", tmp_path / "lab")
+    plan = yaml.safe_load((lab / "rodeo-plan.yaml").read_text())
+    assert plan["network"]["dns_domain"] == "vertextrust.bank"
+
+
+def test_the_plan_records_the_id_so_every_later_read_agrees(tmp_path, monkeypatch):
+    """Applied once and recorded: `rodeo deploy` days later must name what the lab answers
+    for, with no environment variable left to remember."""
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "af32")
+    lab = seed_lab("smlm-workshop", tmp_path / "lab")
+    net = yaml.safe_load((lab / "rodeo-plan.yaml").read_text())["network"]
+    assert net["lab_zone_id"] == "af32" and net["dns_domain"] == "rodeo-af32.lab"
+
+
+def test_the_definition_is_copied_byte_for_byte_whatever_zone_the_lab_gets(tmp_path, monkeypatch):
+    """The topology is suffixed where the lab is read, not by rewriting its definition, so a
+    lab's definition keeps its comments and a platform's own definition still applies."""
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV, example_dir
+
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "af32")
+    lab = seed_lab("smlm-workshop", tmp_path / "lab")
+    assert (lab / "definition.yaml").read_bytes() == (example_dir("smlm-workshop") / "definition.yaml").read_bytes()
+
+
+@pytest.mark.parametrize("profile", ["smlm-workshop", "harvester", "rancher", "suse-edge", "virt-workshop-2n"])
+def test_every_bundled_profile_can_be_given_a_zone_of_its_own(profile, tmp_path, monkeypatch):
+    """One rule has to fit every lab, including a platform whose definition is never copied
+    into the lab (suse-edge), or some fleet would silently share a zone."""
+    from rodeo.inventory import build_inventory
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "be38")
+    lab = seed_lab(profile, tmp_path / profile)
+    cfg = yaml.safe_load((lab / "rodeo-plan.yaml").read_text())
+    cfg["config_dir"] = str(lab)
+    assert build_inventory(cfg)["libvirt_network"]["domain"].endswith("-be38.lab")
+
+
+def test_a_lab_with_no_id_keeps_the_zone_its_definition_chose(tmp_path, monkeypatch):
+    from rodeo.inventory import build_inventory
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    monkeypatch.delenv(LAB_ZONE_SUFFIX_ENV, raising=False)
+    lab = seed_lab("virt-workshop-2n", tmp_path / "lab")
+    cfg = yaml.safe_load((lab / "rodeo-plan.yaml").read_text())
+    cfg["config_dir"] = str(lab)
+    assert build_inventory(cfg)["libvirt_network"]["domain"] == "rodeo.lab"
+    assert cfg["network"]["dns_domain"] == "vertextrust.bank"
+
+
+def test_the_two_zones_of_one_lab_keep_their_own_names_and_share_the_suffix(tmp_path, monkeypatch):
+    """virt-workshop's plan and its topology name different zones on purpose; one lab per
+    suffix must not make them agree."""
+    from rodeo.inventory import build_inventory
+    from rodeo.labseed import LAB_ZONE_SUFFIX_ENV
+
+    monkeypatch.setenv(LAB_ZONE_SUFFIX_ENV, "af32")
+    lab = seed_lab("virt-workshop-2n", tmp_path / "lab")
+    cfg = yaml.safe_load((lab / "rodeo-plan.yaml").read_text())
+    cfg["config_dir"] = str(lab)
+    assert cfg["network"]["dns_domain"] == "vertextrust-af32.bank"
+    assert build_inventory(cfg)["libvirt_network"]["domain"] == "rodeo-af32.lab"

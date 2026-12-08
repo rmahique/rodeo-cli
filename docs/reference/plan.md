@@ -483,8 +483,13 @@ the host's own address, which only the sandbox can reach.
 | Field | Default | Notes |
 |-------|---------|-------|
 | `vip` | `192.168.122.10` | Harvester cluster VIP. Must be in the same `/24` as nodes but outside the DHCP range. |
+| `dns_domain` | `rodeo.lab` | The zone the lab's own names live in. |
+| `lab_zone_id` | unset | Four characters that make this lab's zone its own: `vertextrust.bank` becomes `vertextrust-af32.bank`, here and in the topology. `rodeo fleet` writes it when it seeds each lab, so no two labs of a workshop answer for the same names. Written once and kept, so later runs name what the lab already answers for. Not something to set by hand. |
 
-Most network topology (CIDR, gateway, DNS domain, per-node IPs) is in `definition.yaml`.
+Most network topology (CIDR, gateway, per-node IPs) is in `definition.yaml`.
+Several copies of one lab on a single host are a different axis: `instance: N`
+prefixes the zone instead (`i1.rodeo.lab`), see
+[lab_in_a_box](#lab_in_a_box-deploying-with-or-exporting-to-lab-in-a-box).
 
 ### `storage`
 
