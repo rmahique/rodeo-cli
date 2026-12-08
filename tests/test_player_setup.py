@@ -495,12 +495,23 @@ def test_chapters_with_a_git_track_is_refused(tmp_path):
         _opts(chapters=str(lab)).validate()
 
 
-def test_chapters_must_be_a_directory_that_has_chapters(tmp_path):
+def test_chapters_must_be_a_directory_that_says_something(tmp_path):
+    """A lab is what the player reads: it has to carry chapters, or a player.yaml saying
+    what to show. A directory with neither is a typo."""
+    import yaml
+
     with pytest.raises(ValueError, match="not a directory"):
         _local(chapters=str(tmp_path / "nope")).validate()
     (tmp_path / "empty").mkdir()
-    with pytest.raises(ValueError, match="no chapters"):
+    with pytest.raises(ValueError, match="neither chapters .* nor a player.yaml"):
         _local(chapters=str(tmp_path / "empty")).validate()
+
+    # No chapters, but the profile it was seeded from travels with it: UIs and credentials.
+    (tmp_path / "described").mkdir()
+    (tmp_path / "described" / "player.yaml").write_text(yaml.safe_dump(
+        {"title": "A lab", "uis": [{"key": "hv", "label": "Harvester",
+                                    "upstream": "192.168.122.10:443", "tab_port": 8443}]}))
+    _local(chapters=str(tmp_path / "described")).validate()
 
 
 def test_a_lab_with_chapters_validates(tmp_path):

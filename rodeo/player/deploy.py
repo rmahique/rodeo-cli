@@ -87,7 +87,25 @@ def command(cfg: dict[str, Any], lab_dir: str, chapters: Path | None, *,
     if chapters is None or not wanted(cfg):
         return ""
     names = block(cfg)
-    if not has_story(chapters):
+    if not has_story(chapters) and not speaks_for_itself(chapters):
         return ""
     return setup_command(lab_dir, base, rodeo,
                          domain=names.get("domain", ""), label=names.get("label", ""))
+
+
+def speaks_for_itself(lab: Path) -> bool:
+    """Whether the lab's own ``player.yaml`` says everything the student UI needs.
+
+    The authored file of the profile a lab was seeded from travels with that lab, so a lab
+    with no chapters still has UIs, credentials and a guide to show, and the player comes
+    up for it. A profile with a track is the exception: its chapters are pinned to a commit
+    with a flag ``rodeo fleet player-setup`` passes, and a single-host plan has nowhere to
+    put that pin, so the player is left to be installed by hand."""
+    from .profile import ProfileError, has_lab_profile, load_lab
+
+    if not has_lab_profile(lab):
+        return False
+    try:
+        return not load_lab(lab).track_repo
+    except ProfileError:
+        return False

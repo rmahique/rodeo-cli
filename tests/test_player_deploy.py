@@ -114,3 +114,82 @@ def test_a_plan_whose_player_block_cannot_be_served_does_not_validate():
         validate_config({"credentials": {}, "player": {"domian": "a1.instruqt.io"}})
     validate_config({"credentials": {}, "player": {"domain": "a1.instruqt.io"}})
     validate_config({"credentials": {}, "player": False})
+
+
+# ── a lab whose player.yaml speaks for it, with no chapters of its own ────────
+
+
+def _profile_lab(tmp_path, name="lab", *, track=False):
+    """A lab as seeded from a profile: it carries that profile's authored player.yaml."""
+    import yaml
+
+    lab = tmp_path / name
+    lab.mkdir(parents=True)
+    profile = {
+        "title": "Harvester rodeo",
+        "uis": [{"key": "hv", "label": "Harvester", "upstream": "192.168.122.10:443",
+                 "tab_port": 8443}],
+        "guide_url": "https://example.test/guide/",
+    }
+    if track:
+        profile["track_repo"] = "https://github.com/me/track.git"
+    (lab / "player.yaml").write_text(yaml.safe_dump(profile))
+    return lab
+
+
+def test_a_lab_that_carries_a_player_yaml_gets_the_player_without_chapters(tmp_path):
+    """Five bundled profiles (harvester, virt-workshop, ...) have a complete player.yaml and
+    no chapters: the student UI used to be skipped for them on a single host."""
+    lab = _profile_lab(tmp_path)
+    assert deploy.speaks_for_itself(lab) is True
+    command = deploy.command({"name": "ride"}, "/srv/lab", lab)
+    assert shlex.split(command) == ["rodeo", "player", "setup", "--chapters", "/srv/lab"]
+
+
+def test_a_profile_with_a_track_is_left_to_be_installed_by_hand(tmp_path):
+    """Its chapters are pinned to a commit with a flag only the fleet passes; a single-host
+    plan has nowhere to put that pin."""
+    lab = _profile_lab(tmp_path, track=True)
+    assert deploy.speaks_for_itself(lab) is False
+    assert deploy.command({"name": "ride"}, "/srv/lab", lab) == ""
+
+
+def test_a_lab_with_neither_chapters_nor_a_player_yaml_still_gets_none(tmp_path):
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    assert deploy.speaks_for_itself(bare) is False
+    assert deploy.command({"name": "ride"}, "/srv/lab", bare) == ""
+
+
+def test_no_player_is_still_no_player(tmp_path):
+    lab = _profile_lab(tmp_path)
+    assert deploy.command({"player": False}, "/srv/lab", lab) == ""
+
+
+def test_a_damaged_player_yaml_installs_nothing_rather_than_raising(tmp_path):
+    lab = tmp_path / "broken"
+    lab.mkdir()
+    (lab / "player.yaml").write_text("uis: [{key: 'no label or address'}]\n")
+    assert deploy.speaks_for_itself(lab) is False
+    assert deploy.command({"name": "ride"}, "/srv/lab", lab) == ""
+
+
+def test_setup_accepts_a_lab_that_only_describes_its_uis(tmp_path):
+    """The other half: `rodeo player setup --chapters` has to take such a lab."""
+    from rodeo.player.profile import load_lab
+    from rodeo.player.setup import SetupOptions
+
+    lab = _profile_lab(tmp_path)
+    SetupOptions(base="1-2-3-4.sslip.io", track_ref="", profile=load_lab(lab),
+                 chapters=str(lab)).validate()
+
+
+def test_setup_still_refuses_a_lab_that_says_nothing(tmp_path):
+    from rodeo.player.profile import load
+    from rodeo.player.setup import SetupOptions
+
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    with pytest.raises(ValueError, match="neither chapters .* nor a player.yaml"):
+        SetupOptions(base="1-2-3-4.sslip.io", track_ref="", profile=load("harvester"),
+                     chapters=str(bare)).validate()

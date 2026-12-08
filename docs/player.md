@@ -125,6 +125,20 @@ with a track is still `rodeo player setup --track-ref <sha>`, and a fleet is
 has chapters but is not for a student (see
 [plan reference](reference/plan.md#player)).
 
+## When a deploy installs it
+
+`rodeo up` installs the player as its last step for any lab the player can read:
+
+| The lab | What happens |
+|---|---|
+| Carries chapters (`story/`) | The player serves them, and the UIs its profile or plan names |
+| No chapters, but a `player.yaml` of its own | The UIs, a terminal, the credentials and the guide that file names. A lab seeded from a profile carries that profile's authored file, so `harvester`, `harvester-2n`, `rancher-test`, `virt-workshop` and `virt-workshop-2n` get the student UI on a single host |
+| A profile with a track (`virt-rodeo`, `suse-edge`, `suse-telco`) | Nothing: the chapters are pinned to a commit with a flag only a fleet passes. Install by hand with `sudo rodeo player setup --profile <name> --track-ref <sha>` |
+| Neither chapters nor a `player.yaml` | Nothing to show, so nothing is installed |
+
+`player: false` in the plan turns the step off whatever the lab carries. The player is one
+idempotent command, so a failed install is safe to re-run and never fails the deploy.
+
 ## A lab with no player.yaml
 
 What the student UI shows comes from the lab profile's `player.yaml`: the

@@ -54,7 +54,7 @@ from typing import Any
 
 from ..fleet.portal import CADDY_SHA512, CADDY_VERSION, STUDENT_SETUP_SCRIPT, STUDENT_USER
 from .fromstory import build_track, has_story
-from .profile import PlayerProfile, has_profile
+from .profile import PlayerProfile, has_lab_profile, has_profile
 from .profile import load as load_profile
 from .runner import CHECK_TIMEOUT, check_timeout_ok
 
@@ -138,8 +138,12 @@ class SetupOptions:
             lab = Path(self.chapters)
             if not lab.is_dir():
                 raise ValueError(f"--chapters is not a directory: {self.chapters}")
-            if not has_story(lab):
-                raise ValueError(f"{self.chapters} has no chapters: expected story/NN-<name>.md")
+            # A lab is the source of truth for the player; chapters are what it may also
+            # carry. One with a player.yaml of its own (the authored file of the profile it
+            # was seeded from) describes UIs, credentials and a guide without any.
+            if not has_story(lab) and not has_lab_profile(lab):
+                raise ValueError(f"{self.chapters} has neither chapters (story/NN-<name>.md) "
+                                 "nor a player.yaml of its own")
         elif self.repo:
             if not _SHA_RE.match(self.track_ref):
                 raise ValueError("--track-ref must be a full 40-character commit SHA (pin the track)")
@@ -851,7 +855,8 @@ def run_setup(opts: SetupOptions, *, sudo_user: str | None) -> dict:
     from .runner import Runner
 
     runner = Runner(TRACK_DIR, STATE_DIR, sandbox_id=opts.sandbox_id,
-                    allow_empty=not (opts.repo or opts.chapters))
+                    allow_empty=not opts.repo and not (
+                        opts.chapters and has_story(Path(opts.chapters))))
     seeded = []
     for key, value in lab_passwords(sudo_user, opts.profile.variables).items():
         runner.set_variable(key, value)

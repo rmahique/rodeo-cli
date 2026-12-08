@@ -432,8 +432,10 @@ Local SSD 以 375 GiB 的 NVMe 磁碟提供，超過 8 vCPU 的機型會有好�
 
 ### `player`
 
-選用。給自備章節（`story/`）的 lab 用的 [lab player](../player.md)：部署成功後，不論是哪一種
-target，都會在 lab 落地的那台主機上安裝它。沒有這個 key 時，player 以該主機自己的位址命名
+選用。部署成功後，不論是哪一種 target，都會在 lab 落地的那台主機上安裝
+[lab player](../player.md)，只要那個 lab 是 player 讀得懂的：自備章節（`story/`）的 lab，
+或是由它的 `player.yaml` 說明要顯示什麼的 lab——也就是它所依據的 profile 的授權檔案，
+這個檔案會跟著 lab 一起走。沒有這個 key 時，player 以該主機自己的位址命名
 （`<ip-dashed>.sslip.io`），這也是裸機或雲端 lab 想要的。
 
 ```yaml
@@ -453,7 +455,10 @@ player: false                    # 這個 lab 不要 player，有沒有章節都
 
 plan 不帶憑證，所以這裡的 `domain` 一律代表那種 proxy（`rodeo player setup --behind-proxy`）。
 擁有自己 wildcard 憑證的公開網域屬於 fleet（見 [lab player](../player.md#a-fleet-with-your-own-domain)）。
-沒有自備章節的 lab 不受影響：沒有東西可以給 player 顯示。
+player 讀不懂的 lab 不會安裝：既沒有章節也沒有 `player.yaml`，就沒有東西可以顯示。
+帶有 track 的 profile（`virt-rodeo`、`suse-edge`、`suse-telco`）也不會自動安裝：它的章節需要
+固定在某個 commit，而那個旗標只有 `rodeo fleet player-setup` 會傳，因此請手動安裝：
+`sudo rodeo player setup --profile <name> --track-ref <sha>`。`player: false` 會整個關掉這個步驟。
 
 在 `deployment_target: instruqt` 上，這是學員開啟 lab 的唯一方式：網域就是該 sandbox 自己的
 （`<sandbox id>.instruqt.io`，也就是 track setup script 已經知道的 `_SANDBOX_ID`），而且每個名字都

@@ -446,10 +446,12 @@ All credential values must use `??` placeholders. Plain text passwords in plan f
 
 ### `player`
 
-Optional. The [lab player](../player.md) for a lab that carries its own chapters
-(`story/`): a successful deploy installs it on the host the lab landed on, whichever target
-that is. Without this key the player names itself after that host's own address
-(`<ip-dashed>.sslip.io`), which is what a bare-metal or cloud lab wants.
+Optional. A successful deploy installs the [lab player](../player.md) on the host the lab
+landed on, whichever target that is, for a lab the player can read: one that carries its own
+chapters (`story/`), or one whose `player.yaml` says what to show — the authored file of the
+profile it was seeded from, which travels with the lab. Without this key the player names
+itself after that host's own address (`<ip-dashed>.sslip.io`), which is what a bare-metal or
+cloud lab wants.
 
 ```yaml
 player:
@@ -469,8 +471,11 @@ player: false                    # this lab gets no player, chapters or not
 The plan carries no certificate, so a `domain` here is always that proxy
 (`rodeo player setup --behind-proxy`). An owned public zone with its own wildcard
 certificate belongs to a fleet (see [the lab player](../player.md#a-fleet-with-your-own-domain)).
-A lab with no chapters of its own is unaffected either way: there is nothing for a player
-to show.
+A lab the player cannot read gets none: no chapters and no `player.yaml`, so there is
+nothing to show. A profile with a track (`virt-rodeo`, `suse-edge`, `suse-telco`) is left
+alone too: its chapters are pinned to a commit with a flag only `rodeo fleet player-setup`
+passes, so install it by hand with `sudo rodeo player setup --profile <name> --track-ref <sha>`.
+`player: false` turns the whole step off.
 
 On `deployment_target: instruqt` this is the only way an attendee opens the lab: the zone is
 the sandbox's own (`<sandbox id>.instruqt.io`, the `_SANDBOX_ID` the track's setup script
