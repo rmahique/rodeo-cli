@@ -173,6 +173,26 @@ a later `rodeo deploy` on a host reads it back out of the plan, so a lab keeps
 answering for the names its guide shows. Public player names are untouched: those
 already carry each lab's own `player_id`.
 
+### What is running here: `rodeo fleet registry`
+
+```bash
+rodeo fleet registry                 # every workshop this machine has started
+rodeo fleet registry --workshop emea # one of them
+rodeo fleet registry --output json   # every field: region, inventory path, timestamps
+```
+
+`provision` files each machine, `deploy` the zone its lab answers for, `dns` the
+public name, and `destroy` removes the row. One index for every workshop run from
+this machine, so two events in parallel are one command to look at rather than two
+inventories to open.
+
+It is an index, not a source of truth: each `workshop.yaml` stays authoritative, and
+no fleet command reads the registry back. A stale row is noise. `--forget <workshop>`
+drops rows and nothing else; destroying labs is `rodeo fleet destroy`.
+
+It lives in `~/.rodeo/fleet-registry.yaml` (0600), and `rodeo up` never writes it: a
+single lab has nothing to index.
+
 ---
 
 ## F1: doctor and status

@@ -35,6 +35,11 @@ def rodeo_system_secrets_path() -> Path:
     return Path("/etc/rodeo/secrets.yaml")
 
 
+def rodeo_fleet_registry_path() -> Path:
+    """Index of the labs ``rodeo fleet`` has running on this machine, across workshops."""
+    return rodeo_dir() / "fleet-registry.yaml"
+
+
 def rodeo_trusted_sources_path() -> Path:
     """Obsolete per-string trust file from PR #178; only checked to warn about it."""
     return rodeo_dir() / "trusted-sources.yaml"

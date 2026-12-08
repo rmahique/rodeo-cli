@@ -169,6 +169,25 @@ hosts:
 `rodeo deploy` 會從 plan 讀回同一組值，所以 lab 會持續回應指南上所顯示的名稱。
 對外的 player 名稱完全不受影響：它們本來就帶著每個 lab 自己的 `player_id`。
 
+### 這台機器上有什麼在跑：`rodeo fleet registry` { #what-is-running-here-rodeo-fleet-registry }
+
+```bash
+rodeo fleet registry                 # 這台機器啟動過的每一場工作坊
+rodeo fleet registry --workshop emea # 只看其中一場
+rodeo fleet registry --output json   # 所有欄位：region、inventory 路徑、時間戳記
+```
+
+`provision` 會記下每台機器，`deploy` 記下它的 lab 所回應的網域，`dns` 記下對外名稱，
+`destroy` 則會移除該筆記錄。這台機器上執行的所有工作坊共用一份索引，因此同時進行兩場
+活動時只要看一個指令，不必打開兩份 inventory。
+
+它是索引，不是事實來源：每份 `workshop.yaml` 仍然具有權威性，而且沒有任何 fleet 指令
+會回頭讀取這份索引。過期的記錄只是雜訊。`--forget <workshop>` 只會刪除記錄，不會動到
+其他東西；要真正銷毀 lab 請用 `rodeo fleet destroy`。
+
+它位於 `~/.rodeo/fleet-registry.yaml`（0600），而 `rodeo up` 永遠不會寫入它：
+單一個 lab 沒有什麼需要索引。
+
 ---
 
 ## F1：doctor 與 status { #f1-doctor-and-status }

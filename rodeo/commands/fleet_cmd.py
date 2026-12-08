@@ -1147,6 +1147,23 @@ def _prune_cloud(inventory: FleetInventory) -> list[Any]:
     return out
 
 
+def _index_names(inventory: FleetInventory, rows: list[Any]) -> None:
+    """Note each lab's public name in this machine's fleet registry.
+
+    Only names of hosts this workshop lists, so the portal's own name is not filed as a
+    lab. Failures are dropped: the index must not fail a DNS run that worked."""
+    from ..fleet import registry
+
+    hosts = {h.id for h in inventory.hosts}
+    for row in rows:
+        if not getattr(row, "ok", False) or row.id not in hosts or not getattr(row, "names", None):
+            continue
+        try:
+            registry.record(inventory.name, row.id, names={"player": row.names[0]})
+        except OSError:
+            return
+
+
 def _prune_dns(inventory: FleetInventory, *, quiet: bool = False) -> list[str]:
     """Best effort: names of labs that are gone leave the zone. Never fatal."""
     from ..fleet import dns
@@ -1216,6 +1233,7 @@ def fleet_dns_cmd(inventory_path: Path, do_delete: bool, host_ids: tuple[str, ..
         portal = inventory.portal
         if not host_ids and portal and portal.enabled and portal.portal_id and portal.public_ip:
             rows.append(dns.publish_portal(inventory))
+        _index_names(inventory, rows)
     except ConfigError as exc:
         console.print(f"[red]✗  {escape(str(exc))}[/red]")
         raise SystemExit(1)
@@ -1228,6 +1246,52 @@ def fleet_dns_cmd(inventory_path: Path, do_delete: bool, host_ids: tuple[str, ..
             console.print(f"{mark}  {r.id:<16} {detail}")
     if not all(r.ok for r in rows):
         raise SystemExit(1)
+
+
+@fleet_cmd.command("registry")
+@_output_opt
+@click.option("--workshop", default=None,
+              help="Only labs of this workshop (default: every workshop on this machine).")
+@click.option("--forget", "forget_workshop", default=None, metavar="WORKSHOP",
+              help="Drop a workshop's entries from the index. Removes nothing real: use "
+                   "'rodeo fleet destroy' for that.")
+def fleet_registry_cmd(output_fmt: str, workshop: str | None, forget_workshop: str | None) -> None:
+    """The labs rodeo fleet has running on this machine, and the names they answer for.
+
+    An index across workshops, written as provision, deploy and dns learn their facts.
+    Each workshop.yaml stays authoritative: nothing here is read back by a deploy, so a
+    stale row is noise, never a wrong decision.
+    """
+    from ..fleet import registry
+
+    if forget_workshop:
+        dropped = registry.forget(forget_workshop)
+        console.print(f"[green]✓[/green]  dropped {dropped} entr{'y' if dropped == 1 else 'ies'} "
+                      f"of '{forget_workshop}' from the index")
+        return
+    rows = [r for r in registry.rows() if not workshop or r["workshop"] == workshop]
+    if output_fmt == "json":
+        click.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        console.print(f"  No labs recorded yet. The index is written by "
+                      f"[bold]rodeo fleet provision / deploy / dns[/bold] "
+                      f"([cyan]{registry.registry_path()}[/cyan]).")
+        return
+    # Names fold onto a second line on a narrow terminal rather than being cut: a zone
+    # an operator cannot read is the one thing this table exists for. --output json
+    # carries every field, the region and the inventory path included.
+    table = Table(title="Fleet registry — labs on this machine", show_header=True)
+    for column in ("workshop", "lab", "state", "host ip", "lab zone", "player name"):
+        table.add_column(column, style="bold" if column == "workshop" else None,
+                         overflow="fold")
+    for r in rows:
+        table.add_row(r["workshop"], r["host"], r["state"] or "—",
+                      r["public_ip"] or "—", r["zone"] or "—", r["player"] or "—")
+    console.print()
+    console.print(table)
+    console.print(f"\n  [dim]{registry.registry_path()} — an index; each workshop.yaml is "
+                  "authoritative[/dim]\n")
 
 
 @fleet_cmd.command("preflight")

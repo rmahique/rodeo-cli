@@ -189,6 +189,24 @@ def lab_zone_id(host: FleetHost) -> str | None:
     return zid if zid and _LAB_ZONE_RE.match(zid) else None
 
 
+def lab_base_zone(inventory: FleetInventory) -> str:
+    """The zone the lab's plan names before any per-lab id, read from the profile this
+    workshop seeds ("" when the lab comes from git, whose plan only exists on the host).
+
+    What a lab answers for is decided on the host; this is only so the registry can show
+    an operator a name instead of a bare id."""
+    if not inventory.lab_profile or inventory.lab_source:
+        return ""
+    try:
+        from ..labseed import DEFAULT_DNS_DOMAIN, resolve_profile_source
+
+        plan = resolve_profile_source(inventory.lab_profile) / "rodeo-plan.yaml"
+        raw = yaml.safe_load(plan.read_text()) or {}
+    except (OSError, yaml.YAMLError, FileNotFoundError, ValueError):
+        return ""
+    return str((raw.get("network") or {}).get("dns_domain") or DEFAULT_DNS_DOMAIN)
+
+
 def ensure_lab_zone_ids(inventory_path: Path) -> dict[str, str]:
     """Give every host in workshop.yaml a random ``labels.lab_zone_id``; keep existing ones.
 

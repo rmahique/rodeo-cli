@@ -10,11 +10,18 @@ from typing import Any
 
 from ..config import ConfigError
 from ..deployment import hostjob
-from ..labseed import LAB_ZONE_SUFFIX_ENV, LAB_ZONE_SUFFIX_RE
+from ..labseed import LAB_ZONE_SUFFIX_ENV, LAB_ZONE_SUFFIX_RE, zone_with_suffix
 from .bootstrap import bootstrap_script
 from .fanout import fanout
 from ..service.status import cacheable_phases_complete, phase_is_no_cache
-from .inventory import FleetHost, FleetInventory, ensure_lab_zone_ids, require_deploy_config
+from . import registry
+from .inventory import (
+    FleetHost,
+    FleetInventory,
+    ensure_lab_zone_ids,
+    lab_base_zone,
+    require_deploy_config,
+)
 from .job import FleetJob, HostJobRecord, job_path_for, new_job, save_job
 from .ssh_exec import run_remote
 from .sync import sync_script
@@ -306,7 +313,31 @@ def fleet_deploy(
                 detail=r.detail,
             )
     save_job(job, path)
+    _index(inventory, inventory_path, hosts, zone_ids, results)
     return results, job, path
+
+
+def _index(inventory: FleetInventory, inventory_path: Path, hosts: list[FleetHost],
+           zone_ids: dict[str, str], results: list[HostDeployResult]) -> None:
+    """Note what each lab is, and what it answers for, in this machine's fleet registry.
+
+    An index of the operator's own labs, never read back by a deploy: a registry that
+    cannot be written must not stop one, so every failure here is dropped."""
+    base = lab_base_zone(inventory)
+    started = {r.id for r in results if r.ok}
+    for host in hosts:
+        zid = zone_ids.get(host.id, "")
+        try:
+            registry.record(
+                inventory.name, host.id,
+                inventory=str(inventory_path),
+                public_ip=host.public_ip or "",
+                region=str(host.labels.get("rodeo-region") or (inventory.provider or {}).get("region") or ""),
+                zone=zone_with_suffix(base, zid) if base else "",
+                state="deployed" if host.id in started else "failed",
+            )
+        except OSError:
+            return
 
 
 def refresh_job_from_status(

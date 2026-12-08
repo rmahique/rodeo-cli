@@ -105,7 +105,30 @@ def fleet_provision(
             from .placement import cancel_slots
 
             cancel_slots(provider, provider_cfg, reservations)
+    _index(inventory, inventory_path, hosts, provider_cfg)
     return hosts
+
+
+def _index(inventory: FleetInventory, inventory_path: Path, hosts: list[ProvisionedHost],
+           provider_cfg: dict) -> None:
+    """Note the machines in this operator's fleet registry (rodeo.fleet.registry).
+
+    An index of their own running labs, never read back: a registry that cannot be
+    written must not fail a provision that worked."""
+    from . import registry
+
+    for host in hosts:
+        try:
+            registry.record(
+                inventory.name, host.id,
+                inventory=str(inventory_path),
+                provider=str(provider_cfg.get("name") or ""),
+                region=str(host.labels.get("rodeo-region") or provider_cfg.get("region") or ""),
+                public_ip=host.public_ip or "",
+                state="provisioned",
+            )
+        except OSError:
+            return
 
 
 def plan_placement(
@@ -206,7 +229,15 @@ def fleet_deprovision(
         # (workshop.yaml hosts[].labels.provider_id); FleetHost has no field for it.
         store=_InventoryStore(inventory), forget_on_release=False,
     )
-    return lifecycle.release(dep, get_provider_fn=get_provider)
+    results = lifecycle.release(dep, get_provider_fn=get_provider)
+    # The index shows what is running, so a destroyed lab leaves it.
+    from . import registry
+
+    try:
+        registry.forget(inventory.name, [r.id for r in results if r.ok])
+    except OSError:
+        pass
+    return results
 
 
 def provision_payload(

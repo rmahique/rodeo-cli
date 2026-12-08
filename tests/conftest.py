@@ -22,7 +22,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("RODEO_PASSWORD", raising=False)
     for var in ("RODEO_REPO", "RODEO_INSTALL_URL_TEMPLATE", "RODEO_LABINABOX_REPO",
-                "RODEO_LABINABOX_REF", "RODEO_LABINABOX_PATH"):
+                "RODEO_LABINABOX_REF", "RODEO_LABINABOX_PATH", "RODEO_LAB_ZONE_SUFFIX"):
         monkeypatch.delenv(var, raising=False)
     # Cloud providers tag every resource with the caller (issue #175); tests
     # never call STS, they run as this fixed owner unless they override it.
