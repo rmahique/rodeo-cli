@@ -93,15 +93,30 @@ def _resources(example: Path, engine: str) -> dict[str, int]:
 
 
 def _bases(engine: str, default: str) -> list[dict[str, Any]]:
-    """Every bundled profile whose plan is of type *engine*, *default* first:
-    ``profile``, ``resources`` and ``plan`` text."""
-    from ..labseed import PROFILE_EXAMPLE
+    """Every profile whose plan is of type *engine*, bundled and the operator's own
+    (``~/.rodeo/profiles``), *default* first: ``profile``, ``kind``, ``resources`` and
+    ``plan`` text.
+
+    A custom profile's plan is the operator's and may hold a credential written into it,
+    so what reaches the page names secrets by reference instead
+    (:func:`rodeo.secretgen.shareable_plan_text`). One that cannot be read is left out
+    rather than failing the page."""
+    from ..labseed import list_profiles
+    from ..secretgen import shareable_plan_text
 
     out = []
-    for profile in PROFILE_EXAMPLE:
-        example = _profile_example(profile)
-        if (_read_yaml(example / "rodeo-plan.yaml").get("type") or "suse-virt") == engine:
-            out.append({"profile": profile, "resources": _resources(example, engine), "plan": _plan_text(example)})
+    for entry in list_profiles():
+        source, custom = Path(str(entry["path"])), entry["kind"] == "custom"
+        try:
+            plan = _plan_text(source)
+            cfg = yaml.safe_load(plan) if plan.strip() else None
+            if not isinstance(cfg, dict) or (cfg.get("type") or "suse-virt") != engine:
+                continue
+            resources = _resources(source, engine)
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        out.append({"profile": str(entry["name"]), "kind": str(entry["kind"]), "resources": resources,
+                    "plan": shareable_plan_text(plan) if custom else plan})
     return sorted(out, key=lambda b: b["profile"] != default)
 
 

@@ -43,6 +43,53 @@ def test_engines_have_bases_resources_and_capabilities():
     assert data["content_formats"] == ["rmstory", "instruqt", "markdown"]
 
 
+def _custom_profile(name, base="harvester", edit=None):
+    """A profile of the operator's own under ~/.rodeo/profiles, copied from a bundled one."""
+    import shutil
+
+    from rodeo.labseed import custom_profiles_root, resolve_profile_source
+
+    dest = custom_profiles_root() / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(resolve_profile_source(base), dest)
+    plan = dest / "rodeo-plan.yaml"
+    if edit:
+        plan.write_text(edit(plan.read_text()))
+    return dest
+
+
+def test_the_operators_own_profiles_are_offered_as_bases():
+    from rodeo.labseed import resolve_profile_source
+
+    dest = _custom_profile("mine", edit=lambda t: t.replace(
+        '"??harvester_admin_password"', '"LiteralPassword42"'))
+    bases = {b["profile"]: b for e in discovery.engines()["engines"]
+             for b in (e.get("bases") or [])}
+
+    assert bases["mine"]["kind"] == "custom" and bases["harvester"]["kind"] == "bundled"
+    assert bases["mine"]["resources"]["nodes"] > 0
+    # The operator's plan may hold a credential written into it: the page gets a reference.
+    assert "LiteralPassword42" not in bases["mine"]["plan"]
+    assert 'harvester_admin_password: "??harvester_admin_password"' in bases["mine"]["plan"]
+    # Their own file is never rewritten.
+    assert "LiteralPassword42" in (dest / "rodeo-plan.yaml").read_text()
+    # The default is still first, and a bundled plan is passed through as written.
+    first = next(e for e in discovery.engines()["engines"] if e["name"] == "suse-virt")
+    assert first["bases"][0]["profile"] == "harvester"
+    assert first["bases"][0]["plan"] == (resolve_profile_source("harvester") / "rodeo-plan.yaml").read_text()
+
+
+def test_a_custom_profile_that_cannot_be_read_is_left_out():
+    _custom_profile("broken", edit=lambda t: "type: suse-virt\n[: not yaml\n")
+    _custom_profile("plain")
+    (custom_root := _custom_profile("noplan")).joinpath("rodeo-plan.yaml").unlink()
+
+    bases = {b["profile"] for e in discovery.engines()["engines"] for b in (e.get("bases") or [])}
+    assert "plain" in bases
+    assert not {"broken", "noplan"} & bases, "an unreadable profile must not reach the page"
+    assert custom_root.is_dir()
+
+
 def test_engines_and_targets_come_from_the_registries(monkeypatch):
     from rodeo import host_context, profiles
     from rodeo.profiles.rancher import RancherProfile

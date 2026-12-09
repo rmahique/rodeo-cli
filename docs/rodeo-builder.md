@@ -83,8 +83,12 @@ request and opens as usual).
   ones rodeo knows, never a fixed list. `suse-virt`, `rancher` and `suse-edge`
   are rodeo's own engines, under the **native** card; `lab-in-a-box` (and any other external
   engine) is a card beside it. Picking native shows an **Engine** row (`suse-virt`, `rancher`,
-  `suse-edge`); picking an engine shows a **Profile** row, every bundled profile of that engine's
-  type with its size, the default first; the rodeo's plan starts from the profile picked. The
+  `suse-edge`); picking an engine shows a **Profile** row, every profile of that engine's
+  type with its size, the default first; the rodeo's plan starts from the profile picked.
+  Profiles of your own (`~/.rodeo/profiles`, `rodeo new`) are there too, marked **your own
+  profile**: a plan of yours may hold a credential written into it, so the copy the page
+  receives names each one by reference (`??key`, read from `~/.rodeo/secrets.yaml`) and your
+  file on disk is never rewritten. A profile whose plan cannot be read is left out. The
   **(i)** on an engine shows its size, its profiles and what it provides (for example Harvester,
   KubeVirt, Longhorn, Rancher, Fleet).
   For `suse-virt` the profiles are `harvester` (the default), `harvester-2n`, `harvester-ha`,

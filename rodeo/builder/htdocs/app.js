@@ -825,7 +825,8 @@ function renderEngines() {
   if (native && !bases.some((b) => b.profile === cur)) bases.push({ profile: cur, resources: e.resources, workshop: true });
   $("#profileLevel").hidden = !native;
   $("#profiles").replaceChildren(...bases.map((b) => engineCard({ name: b.profile,
-    title: b.workshop ? "from the workshop" : b.profile === e.base ? "default profile" : "profile",
+    title: b.workshop ? "from the workshop" : b.kind === "custom" ? "your own profile"
+      : b.profile === e.base ? "default profile" : "profile",
     sub: sizeText(b.resources), on: b.profile === cur, onclick: () => selectBase(b.profile) })));
   renderLabLevels(e);
   $("#engineNow").textContent = e ? "· " + e.name + (baseProfile() && baseProfile() !== e.name ? " · " + baseProfile() : "") : "";

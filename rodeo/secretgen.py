@@ -296,3 +296,75 @@ def ensure_plan_secrets(
         # Through labfs: never written via a symlink, even one swapped in now.
         write_lab_file(lab_path.parent, lab_path.name, lab_text, 0o600)
     return generated, missing
+
+
+# A ``key: value`` line, with its leading list dash, trailing comment and spacing kept.
+_PLAIN_LINE_RE = re.compile(
+    r"^(?P<lead>\s*(?:-\s+)?)(?P<key>[A-Za-z0-9_.-]+)(?P<sep>:[ \t]+)"
+    r"(?P<value>[^#]*?)(?P<tail>[ \t]*(?:#.*)?)$")
+# A value that names nothing: no credential to replace.
+_NO_VALUE = frozenset({"", "null", "~", "{}", "[]", "true", "false", '""', "''"})
+# ``key: |`` / ``key: >-`` opens a block scalar whose body is not YAML keys.
+_BLOCK_OPEN_RE = re.compile(r":[ \t]*[|>][+-]?[0-9]*[ \t]*(#.*)?$")
+
+
+def shareable_plan_text(text: str) -> str:
+    """*text*, a plan as written, with every credential written into it replaced by a
+    ``??key`` reference naming the key it would be read from.
+
+    For a plan that leaves this host: a custom profile's own plan may hold a real
+    credential, and a reference is what a plan is meant to carry (``??key`` →
+    ``~/.rodeo/secrets.yaml``), so the plan stays usable as a base with nothing secret in
+    it. Only a ``key: value`` line whose key names a credential (``*_password``,
+    ``*token``, ``*_regcode``, ...) is rewritten; the body of a block scalar is left
+    alone. A literal that survives that pass is masked instead
+    (:func:`rodeo.redact.mask`), so the value is gone either way.
+    """
+    import yaml
+
+    from .redact import _SECRET_KEY_RE, config_secret_values, mask
+
+    out: list[str] = []
+    inside: list[str] = []
+    block_indent = -1
+    for line in text.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if block_indent >= 0 and (not line.strip() or indent > block_indent):
+            inside.append(line)
+            out.append(line)
+            continue
+        block_indent = indent if _BLOCK_OPEN_RE.search(line) else -1
+        match = _PLAIN_LINE_RE.match(line)
+        if match and _SECRET_KEY_RE.search(match["key"]):
+            value = match["value"].strip()
+            if value not in _NO_VALUE and not value.strip("\"'").startswith("??"):
+                line = f'{match["lead"]}{match["key"]}{match["sep"]}"??{match["key"]}"{match["tail"]}'
+        out.append(line)
+    shared = "\n".join(out) + ("\n" if text.endswith("\n") else "")
+
+    try:
+        cfg = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return mask(shared, config_secret_values({}))
+    left = {v for v in config_secret_values(cfg) | _inline_literals(inside) if v in shared}
+    return mask(shared, left) if left else shared
+
+
+# ``password: x`` or ``PASSWORD=x`` in the body of a block scalar (a cloud-init, a script).
+_INLINE_RE = re.compile(r"(?P<key>[A-Za-z0-9_.-]+)[ \t]*[:=][ \t]*(?P<value>[^\s#]+)")
+
+
+def _inline_literals(lines: list[str]) -> set[str]:
+    """Credential values in the body of a block scalar, which is not YAML to rewrite.
+
+    They are masked rather than referenced: a ``??key`` inside a script or a cloud-init
+    would be written to the guest as it stands."""
+    from .redact import _SECRET_KEY_RE
+
+    out = set()
+    for line in lines:
+        for match in _INLINE_RE.finditer(line.split("#")[0]):
+            value = match["value"].strip("\"'")
+            if _SECRET_KEY_RE.search(match["key"]) and value and not value.startswith("??"):
+                out.add(value)
+    return out

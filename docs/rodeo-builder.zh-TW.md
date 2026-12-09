@@ -84,8 +84,12 @@ workshop 可以儲存、發佈或部署；單獨的 lab 可以儲存、下載或
   絕不是固定清單。`suse-virt`、`rancher` 與 `suse-edge`
   是 rodeo 自己的 engine，放在 **native** 卡片底下；`lab-in-a-box`（以及其他任何外部
   engine）則是旁邊的另一張卡片。選擇 native 會顯示 **Engine** 列（`suse-virt`、`rancher`、
-  `suse-edge`）；選擇某個 engine 會顯示 **Profile** 列，列出該 engine 類型的每個內建
-  profile 與其規格，預設的排第一；rodeo 的 plan 從選定的 profile 開始。engine 上的
+  `suse-edge`）；選擇某個 engine 會顯示 **Profile** 列，列出該 engine 類型的每個
+  profile 與其規格，預設的排第一；rodeo 的 plan 從選定的 profile 開始。你自己的 profile
+  （`~/.rodeo/profiles`、`rodeo new`）也會列在那裡，標示為 **your own profile**：你的 plan
+  裡可能直接寫入了憑證，所以頁面收到的那份會改以參照的方式指名每一項（`??key`，從
+  `~/.rodeo/secrets.yaml` 讀取），而你磁碟上的檔案絕不會被改寫。plan 讀不出來的 profile
+  不會列入。engine 上的
   **(i)** 會顯示它的規格、它的 profile，以及它提供什麼（例如 Harvester、
   KubeVirt、Longhorn、Rancher、Fleet）。
   `suse-virt` 的 profile 有 `harvester`（預設）、`harvester-2n`、`harvester-ha`、

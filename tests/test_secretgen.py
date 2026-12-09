@@ -88,3 +88,60 @@ def test_update_admin_passwords_scoped_to_given_keys(tmp_path):
     text = path.read_text()
     assert 'harvester_admin_password: "NewPass5678"' in text  # gitleaks:allow
     assert 'rancher_admin_password: "OldPass1234"' in text  # gitleaks:allow
+
+
+# ── a plan that leaves this host carries references, not credentials ──────────
+
+
+def test_a_credential_written_into_a_plan_becomes_a_reference():
+    plan = secretgen.shareable_plan_text(
+        'type: suse-virt\n'
+        'credentials:\n'
+        '  # the admin account\n'
+        '  harvester_admin_password: "LiteralPassword42"   # written in by hand\n'
+        '  harvester_token: "??harvester_token"\n'
+        '  smlm_image_admin_pass: null\n'
+        'name: mylab\n')
+    assert "LiteralPassword42" not in plan
+    assert 'harvester_admin_password: "??harvester_admin_password"' in plan
+    # What the plan already does right is left exactly as it was, comments included.
+    assert 'harvester_token: "??harvester_token"' in plan
+    assert "smlm_image_admin_pass: null" in plan
+    assert "# the admin account" in plan and "# written in by hand" in plan
+    assert plan.endswith("name: mylab\n")
+
+
+def test_an_ordinary_value_is_not_touched():
+    plan = secretgen.shareable_plan_text(
+        "name: mylab\nnetwork:\n  dns_domain: rodeo.lab\nresources:\n  memory_mib: 8192\n")
+    assert "dns_domain: rodeo.lab" in plan
+    assert "memory_mib: 8192" in plan
+    assert "??" not in plan
+
+
+def test_a_credential_in_a_block_scalar_is_masked_not_referenced():
+    """A ??key inside a script or a cloud-init would be written to the guest as it
+    stands, so the value goes and the shape stays."""
+    plan = secretgen.shareable_plan_text(
+        "cloud_init: |\n"
+        "  #cloud-config\n"
+        "  password: BlockScalarSecret\n"
+        "  ssh_authorized_keys: [ssh-ed25519 AAAAPUBLIC]\n"
+        "name: mylab\n")
+    assert "BlockScalarSecret" not in plan
+    assert "password: ***" in plan
+    assert "ssh-ed25519 AAAAPUBLIC" in plan
+    assert "name: mylab" in plan
+
+
+def test_a_plan_that_is_not_yaml_still_gives_up_nothing():
+    plan = secretgen.shareable_plan_text('credentials:\n  token: "Literal"\n  [: not yaml\n')
+    assert "Literal" not in plan
+
+
+def test_every_key_shape_a_credential_takes_is_covered():
+    for key in ("harvester_os_password", "rancher_api_token", "scc_regcode",
+                "image_admin_pass", "tls_private_key", "ssh_pwd"):
+        plan = secretgen.shareable_plan_text(f"credentials:\n  {key}: TheRealThing\n")
+        assert "TheRealThing" not in plan, key
+        assert f'{key}: "??{key}"' in plan, key
